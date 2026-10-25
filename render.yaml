@@ -1,0 +1,27 @@
+# ====================================================================
+# RENDER BLUEPRINT INFRASTRUCTURE-AS-CODE (render.yaml)
+# Production Deployment for AeroTrack Real-Time Logistics Platform
+# ====================================================================
+
+services:
+  - type: web
+    name: aerotrack-logistics-engine
+    env: node
+    plan: standard
+    buildCommand: npm ci
+    startCommand: node server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      # Neon / Supabase PostGIS Connection String
+      - key: DATABASE_URL
+        sync: false # Set in Render Dashboard from Neon/Supabase
+      # Upstash Serverless Redis Connection URL
+      - key: REDIS_URL
+        sync: false # Set in Render Dashboard from Upstash
+      - key: JWT_SECRET
+        generateValue: true
+    healthCheckPath: /api/status
+    autoDeploy: true

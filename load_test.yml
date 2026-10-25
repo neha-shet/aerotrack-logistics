@@ -1,0 +1,46 @@
+# ====================================================================
+# ARTILLERY WEBSOCKET LOAD TEST CONFIGURATION
+# Simulates high-frequency telemetry burst from 500 concurrent couriers
+# ====================================================================
+
+config:
+  target: "http://localhost:3000"
+  phases:
+    - name: "Warm-Up Phase"
+      duration: 15
+      arrivalRate: 10 # 10 new couriers connect per second
+    - name: "Ramp-Up Stress Phase"
+      duration: 30
+      arrivalRate: 20
+      rampTo: 50      # Ramp up to 50 new couriers per second
+    - name: "Sustained Peak Load"
+      duration: 60
+      arrivalRate: 50 # Sustained 3,000+ telemetry pings/minute
+  engines:
+    socketio: {}
+
+scenarios:
+  - name: "Simulate Active Courier Telemetry Stream"
+    engine: "socketio"
+    flow:
+      # 1. Join Order Room for isolated broadcasting
+      - emit:
+          channel: "join-order-room"
+          data: "order_room_DRV-{{ $randomNumber(100, 999) }}"
+      - think: 1
+
+      # 2. Continuous 1-second GPS location streaming
+      - loop:
+          - emit:
+              channel: "driver-location-update"
+              data:
+                driverId: "DRV-{{ $randomNumber(100, 999) }}"
+                latitude: 37.7749
+                longitude: -122.4194
+                speed: 38.5
+                heading: 45
+                orderId: "aaaa1111-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+                batteryLevel: 92
+                networkStatus: "5G"
+          - think: 1
+        count: 30 # Stream 30 pings per connection

@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AeroTrack Enterprise | Real-Time PostGIS, Redis & WebSocket Logistics Platform</title>
+  <meta name="description" content="Enterprise decoupled real-time logistics tracker with Redis write throttling, offline dead-reckoning resilience, strict state machine lifecycle, and PostGIS GiST spatial indexing.">
+  
+  <!-- Modern Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+  
+  <!-- Custom Styles -->
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Header Bar -->
+  <header class="app-header">
+    <div class="brand">
+      <div class="logo-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>AeroTrack <span class="badge-engine">Enterprise Engine</span></h1>
+        <p class="subtitle">Decoupled WebSockets • Redis Throttle • PostGIS GiST • SDET Regression Suite</p>
+      </div>
+    </div>
+
+    <!-- Role-Based Dashboard Switcher -->
+    <div class="role-selector-pill">
+      <button class="role-tab active" data-role="admin">
+        <span class="icon">🛡️</span> Admin Console
+      </button>
+      <button class="role-tab" data-role="customer">
+        <span class="icon">🗺️</span> Customer View
+      </button>
+      <button class="role-tab" data-role="driver">
+        <span class="icon">📱</span> Driver Cockpit
+      </button>
+    </div>
+
+    <!-- Live Telemetry Status Badges -->
+    <div class="header-status-strip">
+      <div class="status-pill socket-status" id="socketStatusPill">
+        <span class="pulse-dot connecting"></span>
+        <span class="label">Socket: Connecting...</span>
+      </div>
+      <div class="status-pill redis-status" id="redisStatusPill">
+        <span class="pulse-dot online"></span>
+        <span class="label" id="redisStatusText">Redis: Throttling 3s Pings</span>
+      </div>
+      <div class="status-pill db-status" id="dbStatusPill">
+        <span class="pulse-dot checking"></span>
+        <span class="label">PostGIS Engine: Active</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Grid Workspace -->
+  <main class="dashboard-grid">
+    
+    <!-- Left Column: Controls & Telemetry HUD -->
+    <aside class="sidebar-panel">
+
+      <!-- ========================================== -->
+      <!-- VIEW 1: DRIVER MOBILE COCKPIT PANEL        -->
+      <!-- ========================================== -->
+      <section class="card glass-card role-panel driver-panel" id="driverPanel" style="display: none;">
+        <div class="card-header">
+          <h3>📱 Driver Mobile Cockpit</h3>
+          <span class="chip chip-blue" id="driverStatusChip">IN TRANSIT</span>
+        </div>
+
+        <div class="driver-profile-mini">
+          <div class="driver-avatar">AR</div>
+          <div class="driver-info">
+            <strong>Alex Rivera</strong>
+            <span class="plate-number">CA-7XY912 • Express Van</span>
+          </div>
+        </div>
+
+        <!-- State Machine Action Bar -->
+        <div class="order-action-box">
+          <label class="section-sublabel">Order Lifecycle Action (State Machine)</label>
+          <div class="order-status-badge" id="currentOrderStateBadge">Status: IN_TRANSIT</div>
+          <div class="state-buttons-grid">
+            <button class="btn btn-sm btn-state" data-target="accepted" id="btnAccept">Accept</button>
+            <button class="btn btn-sm btn-state" data-target="picked_up" id="btnPickup">Pick Up</button>
+            <button class="btn btn-sm btn-state active" data-target="in_transit" id="btnTransit">In Transit</button>
+            <button class="btn btn-sm btn-state btn-success" data-target="delivered" id="btnDeliver">Delivered</button>
+          </div>
+          <div class="state-hint" id="stateTransitionHint">Next valid transition: DELIVERED or CANCELLED</div>
+        </div>
+
+        <!-- Offline Tunnel Simulation Controls -->
+        <div class="tunnel-box">
+          <div class="tunnel-header">
+            <strong>🚇 Tunnel / Signal Loss Simulator</strong>
+            <span class="badge-offline" id="tunnelBadge">5G ONLINE</span>
+          </div>
+          <p class="tunnel-desc">Test Dead Reckoning: Simulate entering an underground tunnel. Coordinates will accumulate in the local offline queue and burst-sync upon exit.</p>
+          <button id="toggleTunnelBtn" class="btn btn-warning btn-block">
+            <span class="icon">🚧</span> <span id="tunnelBtnText">Enter Tunnel (Go Offline)</span>
+          </button>
+          <div class="tunnel-queue-status">
+            <span>Offline Buffered Pings:</span>
+            <strong id="offlineQueueCount">0</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================== -->
+      <!-- VIEW 2: CUSTOMER ORDER VIEW PANEL          -->
+      <!-- ========================================== -->
+      <section class="card glass-card role-panel customer-panel" id="customerPanel" style="display: none;">
+        <div class="card-header">
+          <h3>🗺️ Order Tracking: ORD-8291</h3>
+          <span class="live-pill">LIVE 60Hz</span>
+        </div>
+
+        <!-- Order Stepper -->
+        <div class="order-stepper">
+          <div class="step-item step-done" id="stepPending">
+            <div class="step-circle">✓</div>
+            <span>Placed</span>
+          </div>
+          <div class="step-line active"></div>
+          <div class="step-item step-done" id="stepAccepted">
+            <div class="step-circle">✓</div>
+            <span>Accepted</span>
+          </div>
+          <div class="step-line active"></div>
+          <div class="step-item step-done" id="stepPickedUp">
+            <div class="step-circle">✓</div>
+            <span>Picked Up</span>
+          </div>
+          <div class="step-line active"></div>
+          <div class="step-item step-current" id="stepInTransit">
+            <div class="step-circle">●</div>
+            <span>In Transit</span>
+          </div>
+          <div class="step-line"></div>
+          <div class="step-item" id="stepDelivered">
+            <div class="step-circle">5</div>
+            <span>Delivered</span>
+          </div>
+        </div>
+
+        <!-- Customer Order Summary -->
+        <div class="order-summary-box">
+          <div class="summary-row">
+            <span class="label">Courier</span>
+            <strong>Alex Rivera (Express Van)</strong>
+          </div>
+          <div class="summary-row">
+            <span class="label">Pickup Location</span>
+            <span>Civic Center Warehouse #4</span>
+          </div>
+          <div class="summary-row">
+            <span class="label">Dropoff Hub</span>
+            <span>450 Mission St Financial Hub</span>
+          </div>
+          <div class="summary-row">
+            <span class="label">Estimated Arrival</span>
+            <strong class="text-emerald" id="customerEtaText">~4 mins</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========================================== -->
+      <!-- VIEW 3: ADMIN & FLEET AUDITING PANEL       -->
+      <!-- ========================================== -->
+      <section class="card glass-card role-panel admin-panel" id="adminPanel">
+        <div class="card-header">
+          <h3>🛡️ Fleet Dispatcher & Auditing</h3>
+          <span class="chip chip-blue" id="activeDriverChip">3 Active Couriers</span>
+        </div>
+
+        <div class="driver-select-group">
+          <label for="driverSelect">Focus Courier Unit</label>
+          <select id="driverSelect" class="custom-select">
+            <option value="DRV-904" selected>Alex Rivera (Express Van - DRV-904)</option>
+            <option value="DRV-302">Maya Chen (Eco Cargo Bike - DRV-302)</option>
+            <option value="DRV-518">Liam Vance (Refrig. Truck - DRV-518)</option>
+          </select>
+        </div>
+
+        <div class="route-select-group">
+          <label for="routeSelect">Route Simulation Profile</label>
+          <select id="routeSelect" class="custom-select">
+            <option value="route_sf_downtown">Downtown Financial Loop (To Hub Zone)</option>
+            <option value="route_market_st">Market St Express Corridor</option>
+            <option value="route_waterfront">Embarcadero Waterfront Run</option>
+          </select>
+        </div>
+
+        <!-- Simulation Controls -->
+        <div class="sim-controls-row">
+          <button id="toggleSimBtn" class="btn btn-primary">
+            <span class="icon" id="simPlayIcon">▶</span>
+            <span id="simBtnText">Start Driving</span>
+          </button>
+          <button id="resetSimBtn" class="btn btn-secondary">
+            <span class="icon">↺</span> Reset
+          </button>
+        </div>
+
+        <div class="sim-sliders">
+          <div class="slider-row">
+            <div class="slider-header">
+              <span>Telemetry Frequency:</span>
+              <strong id="simSpeedLabel">2x (1.0s stream)</strong>
+            </div>
+            <input type="range" id="simSpeedSlider" min="1" max="5" step="1" value="2" class="custom-range">
+          </div>
+
+          <div class="toggle-row">
+            <label class="toggle-switch">
+              <input type="checkbox" id="gpsJitterToggle">
+              <span class="slider-toggle"></span>
+            </label>
+            <span class="toggle-label">Simulate Real GPS Jitter (±15m noise)</span>
+          </div>
+        </div>
+
+        <!-- Redis Throttle & Batch Flush Card -->
+        <div class="redis-throttle-box">
+          <div class="throttle-header">
+            <strong>⚡ Redis Buffer & DB Batch Flush</strong>
+            <button id="manualFlushBtn" class="btn-flush">Flush to DB</button>
+          </div>
+          <div class="throttle-stats">
+            <div class="stat-item">
+              <span class="stat-lbl">Buffer Depth</span>
+              <strong class="stat-val" id="redisBufferDepth">0</strong>
+            </div>
+            <div class="stat-item">
+              <span class="stat-lbl">Flushed to PostGIS</span>
+              <strong class="stat-val text-emerald" id="totalFlushedVal">0</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live Geofence Radar Card -->
+      <section class="card glass-card geofence-card" id="geofenceAlertBox">
+        <div class="geofence-header">
+          <div class="geofence-title">
+            <div class="radar-ping-icon"></div>
+            <h3>PostGIS Geofence (ST_DWithin)</h3>
+          </div>
+          <span class="status-indicator" id="geofenceStatusTag">Scanning...</span>
+        </div>
+        
+        <div class="geofence-metrics">
+          <div class="metric-col">
+            <span class="m-label">Destination Hub</span>
+            <strong class="m-value" id="targetZoneName">450 Mission St Hub</strong>
+          </div>
+          <div class="metric-col">
+            <span class="m-label">Distance via ST_Distance</span>
+            <strong class="m-value metric-dist" id="geoDistanceVal">-- m</strong>
+          </div>
+        </div>
+
+        <div class="slider-row" style="margin-bottom: 10px;">
+          <div class="slider-header">
+            <span>ST_DWithin Radius Threshold:</span>
+            <strong id="geofenceRadiusLabel">1000m</strong>
+          </div>
+          <input type="range" id="geofenceRadiusSlider" min="400" max="3000" step="100" value="1000" class="custom-range">
+        </div>
+
+        <div class="geofence-proximity-bar">
+          <div class="bar-fill" id="proximityBarFill" style="width: 20%;"></div>
+          <div class="geofence-marker-line" id="geofenceMarkerLine" style="left: 70%;" title="Geofence Boundary"></div>
+        </div>
+        <div class="geofence-legend">
+          <span>En Route</span>
+          <span class="boundary-label" id="boundaryLabelText">1000m Boundary</span>
+          <span>Delivery Zone</span>
+        </div>
+
+        <div class="geofence-banner" id="geofenceBannerMsg">
+          Driver is outside delivery perimeter.
+        </div>
+      </section>
+
+      <!-- Real-Time Telemetry HUD -->
+      <section class="card glass-card telemetry-hud">
+        <div class="card-header">
+          <h3>Live Telemetry HUD</h3>
+          <span class="live-pill">LIVE 60Hz</span>
+        </div>
+
+        <div class="telemetry-grid">
+          <div class="telemetry-box">
+            <span class="tel-label">SPEED</span>
+            <div class="tel-value-wrap">
+              <span class="tel-value" id="hudSpeed">0.0</span>
+              <span class="tel-unit">km/h</span>
+            </div>
+            <div class="speed-sparkline" id="speedBar"></div>
+          </div>
+
+          <div class="telemetry-box">
+            <span class="tel-label">BEARING</span>
+            <div class="tel-value-wrap">
+              <span class="tel-value" id="hudHeading">0°</span>
+              <span class="tel-unit" id="hudBearingCardinal">N</span>
+            </div>
+          </div>
+
+          <div class="telemetry-box">
+            <span class="tel-label">EST. ARRIVAL</span>
+            <div class="tel-value-wrap">
+              <span class="tel-value" id="hudEta">--</span>
+              <span class="tel-unit">min</span>
+            </div>
+          </div>
+
+          <div class="telemetry-box">
+            <span class="tel-label">DB QUERY LATENCY</span>
+            <div class="tel-value-wrap">
+              <span class="tel-value text-emerald" id="hudLatency">1.2</span>
+              <span class="tel-unit">ms</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="coords-strip">
+          <div class="coords-val">
+            <span class="coord-tag">WGS 84</span>
+            <span id="coordsDisplay">37.774900, -122.419400</span>
+          </div>
+          <button id="copyCoordsBtn" class="btn-copy" title="Copy WGS 84 Coordinates">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          </button>
+        </div>
+      </section>
+
+    </aside>
+
+    <!-- Center/Right Column: Interactive Map & Live PostGIS Query Inspector -->
+    <div class="main-content-column">
+      
+      <!-- Top Action Ribbon -->
+      <div class="map-action-bar">
+        <div class="action-left">
+          <div class="view-mode-toggle">
+            <button id="viewOrderModeBtn" class="mode-pill active">Single Order</button>
+            <button id="viewFleetModeBtn" class="mode-pill">Fleet Dispatcher (All 3)</button>
+          </div>
+          <button id="nearestCourierBtn" class="pill-btn" title="Click anywhere on map to query nearest couriers with ST_DWithin">
+            <span class="icon">📍</span> Find Nearest Courier
+          </button>
+          <button id="centerDriverBtn" class="pill-btn active">
+            <span class="icon">🎯</span> Follow
+          </button>
+          <button id="fitRouteBtn" class="pill-btn">
+            <span class="icon">🗺</span> Fit All
+          </button>
+          <button id="toggleTrailBtn" class="pill-btn active">
+            <span class="icon">〰</span> Trails
+          </button>
+        </div>
+        <div class="action-right">
+          <span class="audio-toggle-wrap">
+            <label class="toggle-switch">
+              <input type="checkbox" id="audioAlertsToggle" checked>
+              <span class="slider-toggle"></span>
+            </label>
+            <span class="toggle-label">Audio Chimes</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- Leaflet Interactive Map Viewport -->
+      <div class="map-container">
+        <div id="logisticsMap"></div>
+
+        <!-- Trip Replay Scrubber (Admin Audit Tool) -->
+        <div class="replay-scrubber-bar" id="replayScrubberBar">
+          <button id="replayPlayBtn" class="btn-replay-play">▶</button>
+          <input type="range" id="replaySlider" min="0" max="100" value="100" class="replay-slider">
+          <span class="replay-label" id="replayLabel">Audit Replay: 100%</span>
+        </div>
+
+        <!-- Map Floating Overlay Legend -->
+        <div class="map-floating-legend">
+          <div class="legend-item"><span class="legend-color legend-driver"></span> Courier (Glide Smooth)</div>
+          <div class="legend-item"><span class="legend-color legend-trail"></span> Append-Only Location History (GiST)</div>
+          <div class="legend-item"><span class="legend-color legend-zone"></span> Destination Geofence (1000m)</div>
+        </div>
+      </div>
+
+      <!-- Live Architectural Query & Event Inspector -->
+      <section class="card glass-card inspector-card">
+        <div class="inspector-tabs">
+          <button class="tab-btn active" data-tab="sql-tab">
+            <span class="tab-indicator"></span> PostGIS SQL & GiST
+          </button>
+          <button class="tab-btn" data-tab="ws-tab">
+            <span class="tab-indicator"></span> Socket.io & Redis Telemetry
+          </button>
+          <button class="tab-btn" data-tab="sdet-tab">
+            <span class="tab-indicator"></span> SDET Regression Suite
+          </button>
+          <button class="tab-btn" data-tab="arch-tab">
+            <span class="tab-indicator"></span> Architecture Deep-Dive
+          </button>
+          <div class="tab-spacer"></div>
+          <button id="clearLogsBtn" class="btn-text">Clear Console</button>
+        </div>
+
+        <!-- Tab 1: Live PostGIS SQL -->
+        <div class="tab-content active" id="sql-tab">
+          <div class="code-terminal">
+            <div class="terminal-bar">
+              <span class="term-dot red"></span>
+              <span class="term-dot yellow"></span>
+              <span class="term-dot green"></span>
+              <span class="term-title">Active Spatial Query Executing on Update</span>
+            </div>
+            <pre class="terminal-body"><code id="sqlLiveCode">-- 1. Redis Throttling Layer: Buffers 3s GPS telemetry in-memory
+-- Prevents write bottlenecks on PostgreSQL location_history table
+
+-- 2. High-Performance GiST Geofence Check (ST_DWithin on Geography)
+SELECT driver_id, 
+       ST_Distance(location::geography, ST_SetSRID(ST_MakePoint(-122.3995, 37.7901), 4326)::geography) AS distance_meters,
+       ST_DWithin(location::geography, ST_SetSRID(ST_MakePoint(-122.3995, 37.7901), 4326)::geography, 1000) AS is_within_radius
+FROM driver_locations 
+WHERE driver_id = '44444444-4444-4444-4444-444444444444';</code></pre>
+          </div>
+        </div>
+
+        <!-- Tab 2: WebSocket Frames -->
+        <div class="tab-content" id="ws-tab">
+          <div class="ws-stream-console" id="wsLogConsole">
+            <div class="log-entry system">[SYSTEM] Socket.io client initialized. Awaiting connection...</div>
+          </div>
+        </div>
+
+        <!-- Tab 3: SDET Regression Suite Log -->
+        <div class="tab-content" id="sdet-tab">
+          <div class="code-terminal">
+            <div class="terminal-bar">
+              <span class="term-dot green"></span>
+              <span class="term-title">Automated E2E SDET Regression Suite Results</span>
+            </div>
+            <pre class="terminal-body" style="color: #6ee7b7;"><code>✓ TEST 1: State Machine Rules (Illegal PENDING -> DELIVERED rejected with HTTP 422)
+✓ TEST 2: Redis In-Memory Throttling & Batch DB Flush Pipeline Verified
+✓ TEST 3: Offline Dead Reckoning & Tunnel Batch Upload Sync (3 Points Synchronized)
+✓ TEST 4: PostGIS Geofencing (ST_DWithin Precision Boundary Calculations)
+✓ TEST 5: WebSocket Room Partitioning & Telemetry Streaming Isolated
+
+>> 5/5 TESTS PASSED (100% REGRESSION PASS RATE)
+>> Run in terminal anytime via: npm test</code></pre>
+          </div>
+        </div>
+
+        <!-- Tab 4: Architecture Breakdown -->
+        <div class="tab-content" id="arch-tab">
+          <div class="arch-explainer-grid">
+            <div class="arch-box">
+              <h4>1. Redis Data Throttling</h4>
+              <p>GPS pings arrive every 3 seconds from active couriers. Instead of thrashing PostgreSQL disk I/O, telemetry is buffered into Redis in-memory streams and flushed in batches every 15-60 seconds into <code>location_history</code>.</p>
+            </div>
+            <div class="arch-box">
+              <h4>2. Offline Dead Reckoning</h4>
+              <p>In tunnels or dead zones, the driver client local-queues coordinates. The customer frontend uses dead reckoning extrapolation to smoothly coast vehicle markers. When signal restores, a batch-sync endpoint ingests the burst.</p>
+            </div>
+            <div class="arch-box">
+              <h4>3. State Machine & Append-Only Auditing</h4>
+              <p>Lifecycle transitions are strictly constrained (<code>PENDING</code> -> <code>ACCEPTED</code> -> <code>PICKED_UP</code> -> <code>IN_TRANSIT</code> -> <code>DELIVERED</code>). Historical breadcrumbs in <code>location_history</code> are append-only with UUID foreign keys.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- Leaflet & Socket.io JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,73 @@
+name: Aerotrack Enterprise E2E CI
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+
+jobs:
+  test:
+    name: Regression & Spatial E2E Pipeline
+    runs-on: ubuntu-latest
+    
+    # 1. Automated Infrastructure Provisioning (PostGIS & Redis Services)
+    services:
+      postgres:
+        image: postgis/postgis:15-3.3
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgrespassword
+          POSTGRES_DB: logistics_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+
+    steps:
+      - name: Checkout Code Repository
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js 18.x Runtime
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18.x'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Initialize PostgreSQL + PostGIS Schema
+        run: |
+          PGPASSWORD=postgrespassword psql -h localhost -U postgres -d logistics_db -f init.sql
+
+      - name: Launch Real-Time Application Server
+        env:
+          DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/logistics_db
+          REDIS_URL: redis://localhost:6379
+          PORT: 3000
+          NODE_ENV: test
+        run: |
+          node server.js &
+          # Poll until server is healthy and responding
+          npx wait-on -t 30000 http://localhost:3000/api/status
+          echo "✓ Server is live and healthy on port 3000"
+
+      - name: Execute Automated SDET E2E Regression Suite
+        run: npm test
+
+      - name: Execute High-Concurrency Stress Test
+        run: node scripts/stress_test.js --concurrency 100 --duration 10
