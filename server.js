@@ -476,6 +476,19 @@ app.get('/api/audit/replay/:orderId', (req, res) => {
   });
 });
 
+// SDET Live Suite Runner Endpoint for Admin Console
+const { exec } = require('child_process');
+app.post('/api/sdet/run-suite', (req, res) => {
+  exec('node tests/regression_suite.js', (error, stdout, stderr) => {
+    res.json({
+      success: !error,
+      output: stdout || stderr,
+      exitCode: error ? error.code : 0,
+      timestamp: new Date().toISOString()
+    });
+  });
+});
+
 // Nearby Drivers Spatial Query
 app.get('/api/drivers/nearby', async (req, res) => {
   const lat = parseFloat(req.query.lat);
@@ -530,6 +543,7 @@ app.post('/api/zones/update-radius', (req, res) => {
   });
   res.json({ success: true, zone: activeDeliveryZones[0] });
 });
+
 
 // Overall Status & Diagnostics
 app.get('/api/status', (req, res) => {
