@@ -42,9 +42,9 @@ const SIM_ROUTES = {
 };
 
 const DRIVER_ASSIGNMENTS = {
-  'DRV-904': { name: 'Alex Rivera (Express Van)', color: '#38bdf8', routeKey: 'route_sf_downtown' },
-  'DRV-302': { name: 'Maya Chen (Eco Cargo Bike)', color: '#10b981', routeKey: 'route_market_st' },
-  'DRV-518': { name: 'Liam Vance (Refrig. Truck)', color: '#f59e0b', routeKey: 'route_waterfront' }
+  'DRV-904': { name: 'Alex Rivera (Express Van)', color: '#635BFF', routeKey: 'route_sf_downtown' },
+  'DRV-302': { name: 'Maya Chen (Eco Cargo Bike)', color: '#059669', routeKey: 'route_market_st' },
+  'DRV-518': { name: 'Liam Vance (Refrig. Truck)', color: '#D97706', routeKey: 'route_waterfront' }
 };
 
 const DESTINATION_ZONE = {
@@ -157,7 +157,7 @@ const fitRouteBtn = document.getElementById('fitRouteBtn');
 const toggleTrailBtn = document.getElementById('toggleTrailBtn');
 
 // ==========================================
-// 3. Leaflet Map Initialization
+// 3. Leaflet Map Initialization (CartoDB Positron High-Trust Light Map)
 // ==========================================
 const map = L.map('logisticsMap', {
   center: [37.7820, -122.4080],
@@ -165,7 +165,7 @@ const map = L.map('logisticsMap', {
   zoomControl: true
 });
 
-L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
   attribution: '&copy; <a href="https://carto.com/">CARTO</a> &copy; OpenStreetMap',
   maxZoom: 19,
   subdomains: 'abcd'
@@ -175,8 +175,8 @@ L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
 const hubIcon = L.divIcon({
   className: 'custom-hub-icon',
   html: `<div class="destination-hub-marker" title="450 Mission St Hub">🏢</div>`,
-  iconSize: [36, 36],
-  iconAnchor: [18, 18]
+  iconSize: [38, 38],
+  iconAnchor: [19, 19]
 });
 
 const hubMarker = L.marker([DESTINATION_ZONE.lat, DESTINATION_ZONE.lng], { icon: hubIcon })
@@ -185,9 +185,9 @@ const hubMarker = L.marker([DESTINATION_ZONE.lat, DESTINATION_ZONE.lng], { icon:
 
 let geofenceCircle = L.circle([DESTINATION_ZONE.lat, DESTINATION_ZONE.lng], {
   radius: DESTINATION_ZONE.radiusMeters,
-  color: '#10b981',
-  fillColor: '#10b981',
-  fillOpacity: 0.12,
+  color: '#635BFF',
+  fillColor: '#635BFF',
+  fillOpacity: 0.08,
   weight: 2,
   dashArray: '6, 8'
 }).addTo(map);
