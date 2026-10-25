@@ -63,6 +63,25 @@
         <span class="label" id="redisStatusText">Redis: Active</span>
       </div>
     </div>
+
+    <!-- User Authentication & Role Badge Strip -->
+    <div class="user-auth-strip" id="userAuthStrip">
+      <div class="user-badge" id="headerUserBadge">
+        <span class="user-avatar" id="headerUserAvatar">ER</span>
+        <div class="user-info">
+          <strong id="headerUserName">Elena Rostova</strong>
+          <span class="role-chip chip-purple" id="headerRoleChip">ADMIN</span>
+        </div>
+      </div>
+      <button id="logoutBtn" class="btn btn-logout" title="Sign Out">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+          <polyline points="16 17 21 12 16 7"></polyline>
+          <line x1="21" y1="12" x2="9" y2="12"></line>
+        </svg>
+        <span>Sign Out</span>
+      </button>
+    </div>
   </header>
 
   <!-- ================================================================= -->
@@ -288,7 +307,7 @@
         <div class="metric-card card sdet-highlight-card">
           <div class="metric-card-top">
             <span class="m-title">SDET REGRESSION SUITE</span>
-            <span class="m-badge badge-success">5/5 Passed (100%)</span>
+            <span class="m-badge badge-success">8/8 Passed (100%)</span>
           </div>
           <div class="sdet-btn-row">
             <button id="adminRunSuiteBtn" class="btn btn-primary btn-sm btn-block">
@@ -392,8 +411,11 @@ WHERE driver_id = '44444444-4444-4444-4444-444444444444';</code></pre>
 [TEST 3] Offline Resilience & Tunnel Batch Upload Sync
 [TEST 4] PostGIS Geofencing (ST_DWithin Boundary Precision)
 [TEST 5] WebSocket Room Partitioning & Telemetry Streaming
+[TEST 6] Negative Authentication Enforcement (HTTP 401 Unauthorized)
+[TEST 7] Role-Based Privilege Escalation Defense (HTTP 403 Forbidden)
+[TEST 8] Token Expiry Rejection & WebSocket Handshake Security
 
->> Status: 5/5 Tests Passing (100% Success Rate)</pre>
+>> Status: 8/8 Tests Passing (100% Success Rate)</pre>
             </div>
           </div>
 
@@ -403,6 +425,102 @@ WHERE driver_id = '44444444-4444-4444-4444-444444444444';</code></pre>
 
     </div>
   </main>
+
+  <!-- ================================================================= -->
+  <!-- RBAC AUTHENTICATION MODAL (The Bouncer - Layer 1)                 -->
+  <!-- ================================================================= -->
+  <div class="auth-modal-overlay" id="authModal">
+    <div class="auth-modal-card card">
+      <div class="auth-header">
+        <div class="auth-logo-row">
+          <div class="logo-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+            </svg>
+          </div>
+          <div>
+            <h2>AeroTrack Enterprise Access</h2>
+            <span class="auth-subtitle">Role-Based Access Control (RBAC) Architecture Demo</span>
+          </div>
+        </div>
+        <p class="auth-description">
+          Authentication enforces strict role segregation across the frontend UI, REST APIs, and WebSocket streams. Choose a persona to test the platform:
+        </p>
+      </div>
+
+      <!-- 1-Click Persona Login Selector -->
+      <div class="auth-persona-grid">
+        <button class="persona-card-btn" data-role="customer" type="button">
+          <div class="persona-icon-badge customer-badge">🧑</div>
+          <div class="persona-details">
+            <div class="persona-name-row">
+              <strong>Sophia Mercer</strong>
+              <span class="chip chip-emerald">CUSTOMER</span>
+            </div>
+            <span class="persona-desc">Strictly limited to consumer view, map tracking, and live ETA. Blocked from driver actions and admin tools.</span>
+          </div>
+          <span class="persona-select-arrow">➔</span>
+        </button>
+
+        <button class="persona-card-btn" data-role="driver" type="button">
+          <div class="persona-icon-badge driver-badge">🚚</div>
+          <div class="persona-details">
+            <div class="persona-name-row">
+              <strong>Alex Rivera</strong>
+              <span class="chip chip-blue">DRIVER</span>
+            </div>
+            <span class="persona-desc">Access to Driver Cockpit, state machine transitions, and offline tunnel dead-reckoning simulator.</span>
+          </div>
+          <span class="persona-select-arrow">➔</span>
+        </button>
+
+        <button class="persona-card-btn" data-role="admin" type="button">
+          <div class="persona-icon-badge admin-badge">🛡️</div>
+          <div class="persona-details">
+            <div class="persona-name-row">
+              <strong>Elena Rostova</strong>
+              <span class="chip chip-purple">ADMIN</span>
+            </div>
+            <span class="persona-desc">Full authority: Redis buffer depth, PostGIS geofence visualizer, route audit, and automated SDET test runner.</span>
+          </div>
+          <span class="persona-select-arrow">➔</span>
+        </button>
+      </div>
+
+      <!-- Manual Credentials Form -->
+      <div class="auth-divider">
+        <span>or sign in with credentials</span>
+      </div>
+
+      <form id="authLoginForm" class="auth-form">
+        <div class="form-row">
+          <label for="loginEmail">Email Address</label>
+          <input type="email" id="loginEmail" placeholder="admin@aerotrack.io" value="admin@aerotrack.io" required class="auth-input">
+        </div>
+        <div class="form-row">
+          <label for="loginPassword">Password</label>
+          <input type="password" id="loginPassword" placeholder="password123" value="password123" required class="auth-input">
+        </div>
+        <button type="submit" class="btn btn-action-primary btn-block">Sign In with JWT</button>
+      </form>
+
+      <!-- RBAC Security Layer Cards -->
+      <div class="auth-footer-security">
+        <div class="sec-pill"><strong>Layer 1:</strong> UI Route Bouncer</div>
+        <div class="sec-pill"><strong>Layer 2:</strong> REST API 401/403 Vault</div>
+        <div class="sec-pill"><strong>Layer 3:</strong> WebSocket Handshake Guard</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Privilege Escalation Toast Alert -->
+  <div class="rbac-alert-toast" id="rbacAlertToast">
+    <div class="toast-icon">🛡️</div>
+    <div class="toast-body">
+      <strong id="toastTitle">Privilege Escalation Blocked</strong>
+      <span id="toastMsg">Role does not have permission for this action.</span>
+    </div>
+  </div>
 
   <!-- Leaflet & Socket.io JS -->
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>

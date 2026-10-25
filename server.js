@@ -254,8 +254,25 @@ async function recordDriverLocation({ driverId, latitude, longitude, speed = 0, 
 }
 
 // ==========================================================
-// 3. Socket.io Real-Time Layer with Room Isolation
+// 3. Socket.io Real-Time Layer with Handshake Auth (Layer 3)
 // ==========================================================
+
+// Layer 3: WebSocket Handshake Security (JWT Verification)
+io.use((socket, next) => {
+  const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+  if (!token) {
+    return next(new Error('Authentication required: Token missing in socket handshake'));
+  }
+
+  const decoded = verifyToken(token);
+  if (!decoded) {
+    return next(new Error('Authentication failed: Invalid or expired JWT token'));
+  }
+
+  socket.user = decoded;
+  next();
+});
+
 io.on('connection', (socket) => {
   // Join specific order tracking room
   socket.on('join-order-room', (roomName) => {
@@ -271,9 +288,16 @@ io.on('connection', (socket) => {
     socket.leave(roomName);
   });
 
-  // Courier GPS Stream: Handled & Throttled
+  // Courier GPS Stream: Handled & Throttled (Requires driver or admin role)
   socket.on('driver-location-update', async (data) => {
     try {
+      if (socket.user.role !== 'driver' && socket.user.role !== 'admin') {
+        return socket.emit('auth-error', {
+          error: 'FORBIDDEN',
+          message: `Privilege error: Role '${socket.user.role}' cannot broadcast telemetry. Requires 'driver' or 'admin'.`
+        });
+      }
+
       const { driverId, latitude, longitude, speed = 0, heading = 0, status = 'in_transit', orderId, batteryLevel, networkStatus, isOfflineSync } = data;
 
       if (!driverId || latitude === undefined || longitude === undefined) {
@@ -324,31 +348,74 @@ io.on('connection', (socket) => {
 });
 
 // ==========================================================
-// 4. REST API & State Machine Endpoints
+// 4. REST API & RBAC Protected Endpoints (Layer 2)
 // ==========================================================
 
 // Auth Login endpoint
 app.post('/api/auth/login', (req, res) => {
-  const { email, role } = req.body;
-  const user = SEED_USERS.find(u => (email && u.email.toLowerCase() === email.toLowerCase()) || (role && u.role === role)) || SEED_USERS[0];
+  const { email, password, role } = req.body;
+  let user = null;
+  if (role) {
+    user = SEED_USERS.find(u => u.role === role);
+  } else if (email) {
+    user = SEED_USERS.find(u => u.email.toLowerCase() === email.toLowerCase());
+    if (user && password && user.password !== password) {
+      user = null;
+    }
+  }
+  if (!user) {
+    return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Invalid credentials. User not found or incorrect password.' });
+  }
   const token = generateToken(user);
-  res.json({ token, user });
+  res.json({
+    success: true,
+    token,
+    user: {
+      id: user.id,
+      role: user.role,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      name: `${user.firstName} ${user.lastName}`,
+      email: user.email,
+      vehiclePlate: user.vehiclePlate || null,
+      title: user.title
+    }
+  });
+});
+
+// Auth Current User Profile
+app.get('/api/auth/me', requireAuth(), (req, res) => {
+  res.json({ user: req.user });
+});
+
+// List Seed Demo Users for UI 1-Click Login
+app.get('/api/auth/demo-users', (req, res) => {
+  res.json({
+    users: SEED_USERS.map(u => ({
+      id: u.id,
+      role: u.role,
+      name: `${u.firstName} ${u.lastName}`,
+      email: u.email,
+      vehiclePlate: u.vehiclePlate || null,
+      title: u.title
+    }))
+  });
 });
 
 // Orders List
-app.get('/api/orders', (req, res) => {
+app.get('/api/orders', requireAuth(), (req, res) => {
   res.json(Array.from(inMemoryOrders.values()));
 });
 
 // Order Detail
-app.get('/api/orders/:id', (req, res) => {
+app.get('/api/orders/:id', requireAuth(), (req, res) => {
   const order = inMemoryOrders.get(req.params.id);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   res.json(order);
 });
 
-// State Machine Transition Endpoint (Enforces strict lifecycle rules)
-app.post('/api/orders/:id/transition', (req, res) => {
+// State Machine Transition Endpoint (Requires driver or admin role)
+app.post('/api/orders/:id/transition', requireAuth(['driver', 'admin']), (req, res) => {
   const { nextState } = req.body;
   const order = inMemoryOrders.get(req.params.id);
 
@@ -407,8 +474,8 @@ app.post('/api/orders/:id/transition', (req, res) => {
   }
 });
 
-// Offline Resilience: Batch Sync for Tunnel / Loss-of-Signal Recovery
-app.post('/api/telemetry/batch-sync', async (req, res) => {
+// Offline Resilience: Batch Sync for Tunnel / Loss-of-Signal Recovery (Requires driver or admin)
+app.post('/api/telemetry/batch-sync', requireAuth(['driver', 'admin']), async (req, res) => {
   const { driverId, orderId, coordinates } = req.body;
 
   if (!driverId || !Array.isArray(coordinates) || coordinates.length === 0) {
@@ -453,7 +520,7 @@ app.get('/api/redis/metrics', async (req, res) => {
   res.json(redisThrottle.getMetrics());
 });
 
-app.post('/api/redis/flush-now', async (req, res) => {
+app.post('/api/redis/flush-now', requireAuth(['admin']), async (req, res) => {
   const result = await redisThrottle.flushBufferToDatabase();
   res.json({
     success: true,
@@ -464,7 +531,7 @@ app.post('/api/redis/flush-now', async (req, res) => {
 });
 
 // Audit: Route Replay History
-app.get('/api/audit/replay/:orderId', (req, res) => {
+app.get('/api/audit/replay/:orderId', requireAuth(), (req, res) => {
   const order = inMemoryOrders.get(req.params.orderId);
   if (!order) return res.status(404).json({ error: 'Order not found' });
 
@@ -476,9 +543,9 @@ app.get('/api/audit/replay/:orderId', (req, res) => {
   });
 });
 
-// SDET Live Suite Runner Endpoint for Admin Console
+// SDET Live Suite Runner Endpoint for Admin Console (Requires admin role)
 const { exec } = require('child_process');
-app.post('/api/sdet/run-suite', (req, res) => {
+app.post('/api/sdet/run-suite', requireAuth(['admin']), (req, res) => {
   exec('node tests/regression_suite.js', (error, stdout, stderr) => {
     res.json({
       success: !error,
@@ -490,7 +557,7 @@ app.post('/api/sdet/run-suite', (req, res) => {
 });
 
 // Nearby Drivers Spatial Query
-app.get('/api/drivers/nearby', async (req, res) => {
+app.get('/api/drivers/nearby', requireAuth(), async (req, res) => {
   const lat = parseFloat(req.query.lat);
   const lng = parseFloat(req.query.lng);
   const radius = parseFloat(req.query.radius || 3000);
@@ -530,8 +597,8 @@ app.get('/api/drivers/nearby', async (req, res) => {
   });
 });
 
-// Update Geofence Radius
-app.post('/api/zones/update-radius', (req, res) => {
+// Update Geofence Radius (Requires admin role)
+app.post('/api/zones/update-radius', requireAuth(['admin']), (req, res) => {
   const { radiusMeters } = req.body;
   if (!radiusMeters || radiusMeters < 100 || radiusMeters > 10000) {
     return res.status(400).json({ error: 'Radius must be between 100 and 10000 meters' });
