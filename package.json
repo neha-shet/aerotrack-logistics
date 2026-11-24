@@ -1,26 +1,32 @@
 {
-  "name": "realtime-logistics-tracker",
-  "version": "1.0.0",
-  "description": "Real-time logistics tracking engine using Node.js, Socket.io, and PostgreSQL/PostGIS",
-  "main": "server.js",
+  "name": "aerotrack",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AeroTrack \u2014 Three-role Bengaluru delivery tracking platform (Customer, Driver, Admin)",
+  "workspaces": [
+    "shared",
+    "server",
+    "apps"
+  ],
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
-    "test": "node tests/regression_suite.js",
-    "test:stress": "node scripts/stress_test.js",
-    "test:load": "npx -y artillery run load_test.yml"
-  },
-  "dependencies": {
-    "bcryptjs": "^3.0.3",
-    "cors": "^2.8.5",
-    "dotenv": "^16.4.5",
-    "express": "^4.19.2",
-    "ioredis": "^5.11.1",
-    "jsonwebtoken": "^9.0.3",
-    "pg": "^8.11.5",
-    "socket.io": "^4.7.5"
+    "dev": "concurrently -n api,web -c blue,green \"npm --workspace=server run dev\" \"npm --workspace=apps run dev\"",
+    "dev:server": "npm --workspace=server run dev",
+    "dev:apps": "npm --workspace=apps run dev",
+    "build": "npm --workspace=shared run build && npm --workspace=server run build && npm --workspace=apps run build",
+    "typecheck": "npm --workspace=shared run typecheck && npm --workspace=server run typecheck && npm --workspace=apps run typecheck",
+    "db:migrate": "npm --workspace=server run db:migrate",
+    "db:seed": "npm --workspace=server run db:seed",
+    "db:setup": "npm run db:migrate && npm run db:seed",
+    "verify:coords": "tsx scripts/verify_bengaluru_coords.ts",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "socket.io-client": "^4.8.4"
+    "concurrently": "^9.1.0",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20.0.0"
   }
 }

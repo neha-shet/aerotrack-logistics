@@ -1,29 +1,27 @@
-version: '3.8'
-
 services:
   postgis:
-    image: postgis/postgis:15-3.3
-    container_name: logistics_postgis
-    restart: always
+    image: postgis/postgis:15-3.4
+    container_name: aerotrack_postgis
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: logistics_db
+      POSTGRES_DB: aerotrack
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgrespassword
     ports:
       - "5432:5432"
     volumes:
       - postgis_data:/var/lib/postgresql/data
-      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./server/src/db/docker-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d logistics_db"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d aerotrack"]
       interval: 5s
       timeout: 5s
       retries: 5
 
   redis:
     image: redis:7-alpine
-    container_name: logistics_redis
-    restart: always
+    container_name: aerotrack_redis
+    restart: unless-stopped
     ports:
       - "6379:6379"
     volumes:

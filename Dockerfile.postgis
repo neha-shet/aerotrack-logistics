@@ -1,0 +1,2 @@
+FROM mirror.gcr.io/library/postgres:15-alpine
+RUN apk add --no-cache postgis

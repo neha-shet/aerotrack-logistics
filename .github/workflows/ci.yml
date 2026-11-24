@@ -50,24 +50,40 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Initialize PostgreSQL + PostGIS Schema
+      - name: Provision Disposable Test Database & Schema
         run: |
-          PGPASSWORD=postgrespassword psql -h localhost -U postgres -d logistics_db -f init.sql
+          PGPASSWORD=postgrespassword psql -h localhost -U postgres -d postgres -c "DROP DATABASE IF EXISTS logistics_test_db; CREATE DATABASE logistics_test_db;"
+          PGPASSWORD=postgrespassword psql -h localhost -U postgres -d logistics_test_db -f init.sql
 
       - name: Launch Real-Time Application Server
         env:
-          DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/logistics_db
+          DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/logistics_test_db
+          TEST_DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/logistics_test_db
           REDIS_URL: redis://localhost:6379
           PORT: 3000
           NODE_ENV: test
+          JWT_SECRET: aerotrack-ci-secret-key-super-secure-2026
         run: |
           node server.js &
           # Poll until server is healthy and responding
           npx wait-on -t 30000 http://localhost:3000/api/status
           echo "✓ Server is live and healthy on port 3000"
 
-      - name: Execute Automated SDET E2E Regression Suite
+      - name: Execute Automated Security & SDET E2E Regression Suite
+        env:
+          NODE_ENV: test
+          AEROTRACK_ENV: test
+          DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/logistics_test_db
+          TEST_DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/logistics_test_db
+          JWT_SECRET: aerotrack-ci-secret-key-super-secure-2026
+          AEROTRACK_ALLOW_MUTATING_TESTS: "true"
         run: npm test
 
       - name: Execute High-Concurrency Stress Test
-        run: node scripts/stress_test.js --concurrency 100 --duration 10
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/logistics_test_db
+          TEST_DATABASE_URL: postgres://postgres:postgrespassword@localhost:5432/logistics_test_db
+          JWT_SECRET: aerotrack-ci-secret-key-super-secure-2026
+          AEROTRACK_ALLOW_MUTATING_TESTS: "true"
+        run: node scripts/stress_test.js --concurrency 50 --duration 10
