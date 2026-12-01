@@ -218,12 +218,12 @@ describe('Phase 1: Cleanup, State Machine, Bengaluru Seed & Real PostGIS Migrati
   });
 
   it('formats display names preserving initials, particles, Mc prefixes, hyphenated and valid names', () => {
-    expect(formatDisplayName('chethan')).toBe('Chethan');
+    expect(formatDisplayName('ravi')).toBe('Ravi');
     expect(formatDisplayName('Neha J Shet')).toBe('Neha J Shet');
     expect(formatDisplayName('neha j shet')).toBe('Neha J Shet');
-    expect(formatDisplayName('Kritika S Poojari')).toBe('Kritika S Poojari');
-    expect(formatDisplayName('Abhishek K C')).toBe('Abhishek K C');
-    expect(formatDisplayName('abhishek k c')).toBe('Abhishek K C');
+    expect(formatDisplayName('Anita S Rao')).toBe('Anita S Rao');
+    expect(formatDisplayName('Mohan K D')).toBe('Mohan K D');
+    expect(formatDisplayName('mohan k d')).toBe('Mohan K D');
     expect(formatDisplayName('McDonald')).toBe('McDonald');
     expect(formatDisplayName('mcdonald')).toBe('McDonald');
     expect(formatDisplayName('Mc')).toBe('Mc');

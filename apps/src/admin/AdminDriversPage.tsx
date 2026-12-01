@@ -292,7 +292,7 @@ export function AdminDriversPage() {
                   type="text"
                   required
                   className="field-input"
-                  placeholder="Chethan Kumar"
+                  placeholder="Ravi Kumar"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                 />
@@ -308,7 +308,7 @@ export function AdminDriversPage() {
                     type="email"
                     required
                     className="field-input"
-                    placeholder="chethan@aerotrack.in"
+                    placeholder="ravi@aerotrack.in"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />

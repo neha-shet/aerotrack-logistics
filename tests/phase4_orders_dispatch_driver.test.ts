@@ -425,7 +425,7 @@ describe('Phase 4: Order Creation, Concurrency Locking, State Machine, OTP Locko
       method: 'POST',
       headers: { ...CSRF_HEADERS, cookie: toCookieHeader(admin.cookies) },
       body: JSON.stringify({
-        fullName: 'chethan kumar',
+        fullName: 'ravi kumar',
         email,
         phone: '+91 98450 66778',
         tempPassword: 'TempPass@2026!',
@@ -435,8 +435,8 @@ describe('Phase 4: Order Creation, Concurrency Locking, State Machine, OTP Locko
     });
     expect(createRes.status).toBe(201);
     const created = (await createRes.json()) as { driver: { id: string; fullName: string } };
-    expect(created.driver.fullName).toBe('Chethan Kumar');
-    expect(formatDisplayName('chethan')).toBe('Chethan');
+    expect(created.driver.fullName).toBe('Ravi Kumar');
+    expect(formatDisplayName('ravi')).toBe('Ravi');
 
     // Driver logs in & changes temp password to establish a normal active session
     const firstLogin = await loginAs(email, 'TempPass@2026!');
