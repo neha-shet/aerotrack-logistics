@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, KeyRound } from 'lucide-react';
+import { validatePasswordRules } from '@aerotrack/shared';
 import { useAuth } from './AuthContext.tsx';
 import { getRoleHomePath } from './RouteGuards.tsx';
 import { ApiClientError } from '../lib/api.ts';
@@ -24,6 +25,15 @@ export function ChangePasswordPage() {
     setError(null);
     if (newPassword !== confirmPassword) {
       setError('New passwords do not match.');
+      return;
+    }
+    const pwCheck = validatePasswordRules(newPassword, 'New password');
+    if (!pwCheck.valid) {
+      setError(pwCheck.error!);
+      return;
+    }
+    if (currentPassword === newPassword) {
+      setError('New password must be different from your current or temporary password.');
       return;
     }
     setSubmitting(true);

@@ -13,129 +13,29 @@ import {
 import { apiFetch, ApiClientError } from '../lib/api.ts';
 import { formatInr, formatPackageType } from '../design-system/components.tsx';
 import { BengaluruPinMap, type SelectedPoint } from './BengaluruPinMap.tsx';
-
-function useDebouncedValue(value: string, delayMs: number): string {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), delayMs);
-    return () => clearTimeout(t);
-  }, [value, delayMs]);
-  return debounced;
-}
-
-function AddressAutocompleteField({
-  id,
-  label,
-  placeholder,
-  value,
-  selected,
-  onTextChange,
-  onSelect,
-}: {
-  id: string;
-  label: string;
-  placeholder: string;
-  value: string;
-  selected: SelectedPoint | null;
-  onTextChange: (text: string) => void;
-  onSelect: (suggestion: GeocodeSuggestion) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [suggestions, setSuggestions] = useState<GeocodeSuggestion[]>([]);
-  const [searching, setSearching] = useState(false);
-  const debounced = useDebouncedValue(value, 400);
-
-  useEffect(() => {
-    const q = debounced.trim();
-    if (!open || q.length < 3 || (selected && selected.address === q)) {
-      setSuggestions([]);
-      setSearching(false);
-      return;
-    }
-
-    let cancelled = false;
-    setSearching(true);
-    apiFetch<{ suggestions: GeocodeSuggestion[] }>(
-      `/api/v1/geocode/search?q=${encodeURIComponent(q)}`,
-    )
-      .then((res) => {
-        if (!cancelled) setSuggestions(res.suggestions);
-      })
-      .catch(() => {
-        if (!cancelled) setSuggestions([]);
-      })
-      .finally(() => {
-        if (!cancelled) setSearching(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [debounced, open, selected]);
-
-  return (
-    <div className="field-group autocomplete-wrap">
-      <label htmlFor={id} className="field-label">
-        {label}
-      </label>
-      <input
-        id={id}
-        type="text"
-        value={value}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 180)}
-        onChange={(e) => {
-          onTextChange(e.target.value);
-          setOpen(true);
-        }}
-        placeholder={placeholder}
-        className="field-input"
-        autoComplete="off"
-      />
-      {open && value.trim().length >= 3 && (searching || suggestions.length > 0) && (
-        <ul className="autocomplete-list" role="listbox" aria-label={`${label} suggestions`}>
-          {searching && suggestions.length === 0 && (
-            <li style={{ padding: '8px 12px', fontSize: '0.84rem', color: 'var(--color-ink-muted)' }}>
-              Searching Bengaluru addresses…
-            </li>
-          )}
-          {suggestions.map((item) => (
-            <li key={`${item.address}-${item.lat}-${item.lng}`}>
-              <button
-                type="button"
-                className="autocomplete-item"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  onSelect(item);
-                  setOpen(false);
-                }}
-              >
-                <span style={{ fontWeight: 500, fontSize: '0.88rem', color: 'var(--color-ink)' }}>
-                  {item.label}
-                </span>
-                <span style={{ fontSize: '0.78rem', color: 'var(--color-ink-muted)' }}>
-                  {item.address}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
+import { AddressAutocompleteField } from './AddressAutocomplete.tsx';
 
 export function CustomerNewOrderPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const queryClient = useQueryClient();
 
-  const initialState = (location.state as { pickupText?: string; dropText?: string } | null) ?? null;
+  const initialState =
+    (location.state as {
+      pickupText?: string;
+      dropText?: string;
+      pickup?: SelectedPoint;
+      drop?: SelectedPoint;
+    } | null) ?? null;
 
-  const [pickupText, setPickupText] = useState(initialState?.pickupText ?? '');
-  const [dropText, setDropText] = useState(initialState?.dropText ?? '');
-  const [pickup, setPickup] = useState<SelectedPoint | null>(null);
-  const [drop, setDrop] = useState<SelectedPoint | null>(null);
+  const [pickupText, setPickupText] = useState(
+    initialState?.pickup?.address ?? initialState?.pickupText ?? '',
+  );
+  const [dropText, setDropText] = useState(
+    initialState?.drop?.address ?? initialState?.dropText ?? '',
+  );
+  const [pickup, setPickup] = useState<SelectedPoint | null>(initialState?.pickup ?? null);
+  const [drop, setDrop] = useState<SelectedPoint | null>(initialState?.drop ?? null);
   const [packageType, setPackageType] = useState<PackageType>('PARCEL');
   const [notes, setNotes] = useState('');
 
@@ -149,7 +49,7 @@ export function CustomerNewOrderPage() {
     document.title = 'New delivery — AeroTrack';
   }, []);
 
-  // Fetch server-computed road distance, duration, INR fare, and ETA whenever both pins are chosen
+  // Fetch server-computed road distance, duration, INR fare, and ETA with backoff on OSRM failure
   useEffect(() => {
     if (!pickup || !drop) {
       setEstimate(null);
@@ -158,38 +58,54 @@ export function CustomerNewOrderPage() {
     }
 
     let cancelled = false;
-    setEstimating(true);
-    setEstimateError(null);
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
 
-    apiFetch<{ estimate: RouteEstimate }>('/api/v1/orders/estimate', {
-      method: 'POST',
-      body: JSON.stringify({
-        pickupLat: pickup.lat,
-        pickupLng: pickup.lng,
-        dropLat: drop.lat,
-        dropLng: drop.lng,
-        packageType,
-      }),
-    })
-      .then((res) => {
-        if (!cancelled) setEstimate(res.estimate);
+    const runEstimate = () => {
+      if (cancelled) return;
+      setEstimating(true);
+      apiFetch<{ estimate: RouteEstimate }>('/api/v1/orders/estimate', {
+        method: 'POST',
+        body: JSON.stringify({
+          pickupLat: pickup.lat,
+          pickupLng: pickup.lng,
+          dropLat: drop.lat,
+          dropLng: drop.lng,
+          packageType,
+        }),
       })
-      .catch((err) => {
-        if (!cancelled) {
+        .then((res) => {
+          if (cancelled) return;
+          setEstimate(res.estimate);
+          setEstimateError(null);
+          setEstimating(false);
+        })
+        .catch((err) => {
+          if (cancelled) return;
           setEstimate(null);
-          setEstimateError(
-            err instanceof ApiClientError
-              ? err.message
-              : 'Could not calculate route estimate right now.',
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setEstimating(false);
-      });
+          setEstimating(false);
+          if (err instanceof ApiClientError && err.code === 'ROUTE_UNAVAILABLE') {
+            setEstimateError('Route unavailable, retrying');
+            if (attempt < 3) {
+              const backoffMs = Math.min(8000, 1500 * Math.pow(2, attempt));
+              attempt += 1;
+              retryTimer = setTimeout(runEstimate, backoffMs);
+            }
+          } else {
+            setEstimateError(
+              err instanceof ApiClientError
+                ? err.message
+                : 'Could not calculate route estimate right now.',
+            );
+          }
+        });
+    };
+
+    runEstimate();
 
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [pickup, drop, packageType]);
 
@@ -313,6 +229,8 @@ export function CustomerNewOrderPage() {
             placeholder="Search a Bengaluru road or locality (min 3 characters)"
             value={pickupText}
             selected={pickup}
+            allowCurrentLocation
+            onLocationError={setMapNotice}
             onTextChange={(text) => {
               setPickupText(text);
               if (pickup && text !== pickup.address) setPickup(null);

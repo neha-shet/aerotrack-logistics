@@ -234,8 +234,62 @@ export function formatIstDateTime(iso: string | Date): string {
   }).format(date);
 }
 
+const NAME_PARTICLES = new Set([
+  'de',
+  'del',
+  'della',
+  'da',
+  'di',
+  'van',
+  'von',
+  'la',
+  'le',
+  'bin',
+  'binti',
+  'al',
+]);
+
+function formatNameSegment(segment: string, isFirstWord: boolean): string {
+  if (!segment) return '';
+
+  // Single-letter initials: "j" -> "J", "c" -> "C"
+  if (segment.length === 1) {
+    return segment.toUpperCase();
+  }
+
+  // Lowercase particles when not the first word (e.g., "Maria de Silva")
+  const lower = segment.toLowerCase();
+  if (!isFirstWord && NAME_PARTICLES.has(lower)) {
+    return lower;
+  }
+
+  // Preserve already-valid mixed-case names (e.g., "McDonald", "DeSilva", "MacLeod")
+  const hasUpper = /[A-Z]/.test(segment);
+  const hasLower = /[a-z]/.test(segment);
+  if (hasUpper && hasLower && segment.charAt(0) === segment.charAt(0).toUpperCase()) {
+    return segment;
+  }
+
+  // Handle "Mc" prefix (e.g., "mcdonald" -> "McDonald", "mc" -> "Mc")
+  if (lower.startsWith('mc')) {
+    if (lower === 'mc') return 'Mc';
+    return 'Mc' + lower.charAt(2).toUpperCase() + lower.slice(3);
+  }
+
+  // Handle apostrophe names (e.g., "o'connor" -> "O'Connor")
+  if (segment.includes("'")) {
+    return segment
+      .split("'")
+      .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1).toLowerCase() : ''))
+      .join("'");
+  }
+
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
 /**
- * Normalizes person display names to clean Title Case (e.g., "chethan" -> "Chethan").
+ * Normalizes person display names cleanly while preserving initials, particles,
+ * Mc prefixes, hyphenated names, and existing valid mixed-case names.
  */
 export function formatDisplayName(name?: string | null): string {
   if (!name) return '';
@@ -243,7 +297,15 @@ export function formatDisplayName(name?: string | null): string {
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .map((word, idx) => {
+      if (word.includes('-')) {
+        return word
+          .split('-')
+          .map((part, pIdx) => formatNameSegment(part, idx === 0 && pIdx === 0))
+          .join('-');
+      }
+      return formatNameSegment(word, idx === 0);
+    })
     .join(' ');
 }
 

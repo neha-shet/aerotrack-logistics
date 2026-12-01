@@ -43,7 +43,6 @@ export function CustomerLayout() {
             {user && (
               <div className="header-user-meta">
                 <span className="header-user-name">{formatDisplayName(user.fullName)}</span>
-                <span className="header-user-sub">{user.phone}</span>
               </div>
             )}
             <button

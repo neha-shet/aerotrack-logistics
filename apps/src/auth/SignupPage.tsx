@@ -1,6 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, Navigation } from 'lucide-react';
+import {
+  isValidEmail,
+  isValidIndianPhone,
+  normalizeEmail,
+  normalizeIndianPhone,
+  validatePasswordRules,
+} from '@aerotrack/shared';
 import { useAuth } from './AuthContext.tsx';
 import { ApiClientError } from '../lib/api.ts';
 
@@ -22,9 +29,34 @@ export function SignupPage() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+
+    if (fullName.trim().length < 2) {
+      setError('Full name must be at least 2 characters.');
+      return;
+    }
+    if (!isValidEmail(email)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    const normalizedPhone = normalizeIndianPhone(phone);
+    if (!normalizedPhone || !isValidIndianPhone(phone)) {
+      setError('Please enter a valid 10-digit Indian mobile number starting with 6-9 (optional +91).');
+      return;
+    }
+    const pwCheck = validatePasswordRules(password);
+    if (!pwCheck.valid) {
+      setError(pwCheck.error!);
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await signup({ fullName, email, phone, password });
+      await signup({
+        fullName: fullName.trim(),
+        email: normalizeEmail(email),
+        phone: normalizedPhone,
+        password,
+      });
       navigate('/customer', { replace: true });
     } catch (err) {
       if (err instanceof ApiClientError) {

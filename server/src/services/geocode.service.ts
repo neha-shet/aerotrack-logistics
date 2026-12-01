@@ -110,7 +110,7 @@ export const GeocodeService = {
       try {
         const res = await fetch(searchUrl, {
           headers: {
-            'User-Agent': 'AeroTrack-Bengaluru/2.0 (delivery-platform)',
+            'User-Agent': 'AeroTrack-Bengaluru/2.0 (https://github.com/neha-shet/aerotrack-logistics)',
             Accept: 'application/json',
           },
           signal: controller.signal,
@@ -165,7 +165,7 @@ export const GeocodeService = {
       try {
         const res = await fetch(url, {
           headers: {
-            'User-Agent': 'AeroTrack-Bengaluru/2.0 (delivery-platform)',
+            'User-Agent': 'AeroTrack-Bengaluru/2.0 (https://github.com/neha-shet/aerotrack-logistics)',
             Accept: 'application/json',
           },
           signal: controller.signal,

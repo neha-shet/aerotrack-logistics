@@ -2,7 +2,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { ClipboardList, Compass, LogOut } from 'lucide-react';
 import { formatDisplayName } from '@aerotrack/shared';
 import { useAuth } from '../auth/AuthContext.tsx';
-import { BrandWordmark, formatVehicleType } from '../design-system/components.tsx';
+import { BrandWordmark } from '../design-system/components.tsx';
 
 export function DriverLayout() {
   const { user, logout } = useAuth();
@@ -43,9 +43,6 @@ export function DriverLayout() {
             {user && (
               <div className="header-user-meta">
                 <span className="header-user-name">{formatDisplayName(user.fullName)}</span>
-                <span className="header-user-sub">
-                  {user.vehicleNumber || formatVehicleType(user.vehicleType)}
-                </span>
               </div>
             )}
             <button
