@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Crosshair, WifiOff } from 'lucide-react';
+import { Crosshair, List, Map as MapIcon, WifiOff } from 'lucide-react';
 import {
   BENGALURU_BOUNDS,
   BENGALURU_CENTER,
   type Hub,
 } from '@aerotrack/shared';
 
-// Keyless, watermark-free OpenStreetMap tiles with full attribution
-const TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const TILE_ATTRIBUTION = '&copy; OpenStreetMap contributors';
+// Keyless, watermark-free map tiles configured via Vite env vars
+const TILE_URL =
+  import.meta.env.VITE_MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILE_ATTRIBUTION =
+  import.meta.env.VITE_MAP_ATTRIBUTION || '&copy; OpenStreetMap contributors';
 
 export type FleetMarkerCategory = 'available' | 'assigned' | 'on_the_way' | 'offline';
 
@@ -132,6 +134,7 @@ export function BengaluruMap({
   selectedDriverId,
   onSelectDriver,
   reconnecting = false,
+  showLegend = false,
   className = 'live-map-canvas',
   children,
 }: {
@@ -143,6 +146,7 @@ export function BengaluruMap({
   selectedDriverId?: string | null;
   onSelectDriver?: (driverId: string) => void;
   reconnecting?: boolean;
+  showLegend?: boolean;
   className?: string;
   children?: React.ReactNode;
 }) {
@@ -156,6 +160,7 @@ export function BengaluruMap({
   const driverMarkersRef = useRef<Map<string, AnimatedMarkerState>>(new Map());
   const hasAutoFitRef = useRef(false);
   const [userPanned, setUserPanned] = useState(false);
+  const [listMode, setListMode] = useState(false);
 
   const onSelectDriverRef = useRef(onSelectDriver);
   onSelectDriverRef.current = onSelectDriver;
@@ -393,12 +398,10 @@ export function BengaluruMap({
     if (pickup) pts.push([pickup.lat, pickup.lng]);
     if (drop) pts.push([drop.lat, drop.lng]);
     for (const d of drivers) pts.push([d.lat, d.lng]);
-    if (pts.length === 0) {
-      for (const h of hubs) pts.push([h.lat, h.lng]);
-    }
+    for (const h of hubs) pts.push([h.lat, h.lng]);
 
     if (pts.length >= 2) {
-      map.fitBounds(L.latLngBounds(pts).pad(0.22), { maxZoom: 15 });
+      map.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 15 });
     } else if (pts.length === 1) {
       map.setView(pts[0]!, 14);
     } else {
@@ -438,13 +441,108 @@ export function BengaluruMap({
         <button
           type="button"
           className="map-recenter-btn"
-          onClick={fitAllPoints}
-          aria-label="Recentre map"
+          onClick={() => setListMode((v) => !v)}
+          aria-pressed={listMode}
+          aria-label={listMode ? 'Switch to map view' : 'Switch to list view'}
         >
-          <Crosshair size={15} strokeWidth={2} />
-          <span>Recentre</span>
+          {listMode ? <MapIcon size={15} strokeWidth={2} /> : <List size={15} strokeWidth={2} />}
+          <span>{listMode ? 'Map view' : 'List view'}</span>
         </button>
+        {!listMode && (
+          <button
+            type="button"
+            className="map-recenter-btn"
+            onClick={fitAllPoints}
+            aria-label="Recentre map"
+          >
+            <Crosshair size={15} strokeWidth={2} />
+            <span>Recentre</span>
+          </button>
+        )}
       </div>
+
+      {listMode && (
+        <div
+          role="region"
+          aria-label="Map locations list view"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 12,
+            background: 'var(--color-surface)',
+            overflowY: 'auto',
+            padding: '56px 16px 16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          {pickup && (
+            <div style={{ padding: '8px 12px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
+              <strong>Pickup:</strong> {pickup.label || 'Pickup point'} ({pickup.lat.toFixed(4)}, {pickup.lng.toFixed(4)})
+            </div>
+          )}
+          {drop && (
+            <div style={{ padding: '8px 12px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)' }}>
+              <strong>Drop-off:</strong> {drop.label || 'Drop-off point'} ({drop.lat.toFixed(4)}, {drop.lng.toFixed(4)})
+            </div>
+          )}
+          {drivers.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              onClick={() => onSelectDriver?.(d.id)}
+              style={{
+                textAlign: 'left',
+                padding: '8px 12px',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-sm)',
+                background: d.selected ? 'var(--color-primary-soft)' : 'var(--color-bg)',
+                cursor: onSelectDriver ? 'pointer' : 'default',
+                fontFamily: 'inherit',
+              }}
+            >
+              <strong>{d.label}</strong> — {d.category.replace('_', ' ')} ({d.lat.toFixed(4)}, {d.lng.toFixed(4)})
+            </button>
+          ))}
+          {hubs.map((h) => (
+            <div
+              key={h.id}
+              style={{ padding: '8px 12px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', fontSize: '0.85rem' }}
+            >
+              <strong>Hub:</strong> {h.name} · {h.locality}
+            </div>
+          ))}
+          {!pickup && !drop && drivers.length === 0 && hubs.length === 0 && (
+            <p style={{ color: 'var(--color-ink-secondary)', margin: 0 }}>No map locations available.</p>
+          )}
+        </div>
+      )}
+
+      {!listMode && showLegend && (
+        <div className="map-legend" aria-label="Map legend">
+          <span className="map-legend-item">
+            <span className="map-legend-dot" style={{ background: CATEGORY_COLORS.available }} />
+            <span>Available</span>
+          </span>
+          <span className="map-legend-item">
+            <span className="map-legend-dot" style={{ background: CATEGORY_COLORS.assigned }} />
+            <span>Assigned</span>
+          </span>
+          <span className="map-legend-item">
+            <span className="map-legend-dot" style={{ background: CATEGORY_COLORS.on_the_way }} />
+            <span>On the way</span>
+          </span>
+          <span className="map-legend-item">
+            <span className="map-legend-dot" style={{ background: CATEGORY_COLORS.offline }} />
+            <span>Offline</span>
+          </span>
+          <span className="map-legend-item">
+            <span className="map-legend-hub" />
+            <span>Hub</span>
+          </span>
+        </div>
+      )}
 
       {children}
     </div>

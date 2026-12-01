@@ -387,8 +387,12 @@ describe('Phase 5: Real-Time Tracking, Telemetry Validation, ETA, PostGIS Geofen
       expect(refreshed.order.latestDriverPosition?.lat).toBeCloseTo(12.9665, 3);
 
       // Flush batched location_history and confirm rows were persisted in batch
-      const flushedCount = await flushLocationHistoryBatch();
-      expect(flushedCount).toBeGreaterThanOrEqual(3);
+      await flushLocationHistoryBatch();
+      const historyCountRes = await getDbPool().query<{ c: string }>(
+        'SELECT COUNT(*) AS c FROM location_history WHERE order_id = $1',
+        [order.id],
+      );
+      expect(Number(historyCountRes.rows[0]?.c ?? 0)).toBeGreaterThanOrEqual(3);
 
       // Complete delivery with OTP -> DELIVERED
       expect(

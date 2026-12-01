@@ -301,15 +301,19 @@ export const TelemetryService = {
         toLat: targetLat,
         toLng: targetLng,
       });
-      etaEntry = {
-        remainingKm: leg.remainingKm,
-        etaMin: Math.max(1, leg.etaMin),
-        estimatedArrivalIso: leg.estimatedArrivalIso,
-        computedAtMs: nowMs,
-        fromLat: input.lat,
-        fromLng: input.lng,
-      };
-      await EtaCache.set(etaCacheKey, etaEntry);
+      if (leg) {
+        etaEntry = {
+          remainingKm: leg.remainingKm,
+          etaMin: Math.max(1, leg.etaMin),
+          estimatedArrivalIso: leg.estimatedArrivalIso,
+          computedAtMs: nowMs,
+          fromLat: input.lat,
+          fromLng: input.lng,
+        };
+        await EtaCache.set(etaCacheKey, etaEntry);
+      } else {
+        etaEntry = null;
+      }
     }
 
     // 6. PostGIS ST_DWithin 100m geofence prompt (NEVER auto-changes order status!)
@@ -364,9 +368,9 @@ export const TelemetryService = {
       headingDeg: computedHeading,
       timestamp: new Date(nowMs).toISOString(),
       isStale: false,
-      etaMin: Math.max(1, etaEntry.etaMin),
-      remainingKm: etaEntry.remainingKm,
-      estimatedArrivalIso: etaEntry.estimatedArrivalIso,
+      etaMin: etaEntry ? Math.max(1, etaEntry.etaMin) : null,
+      remainingKm: etaEntry ? etaEntry.remainingKm : null,
+      estimatedArrivalIso: etaEntry ? etaEntry.estimatedArrivalIso : null,
     };
 
     await Promise.all([
