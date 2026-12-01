@@ -198,6 +198,7 @@ export function AdminLiveMapPage() {
             selectedDriverId={selectedDriverId}
             onSelectDriver={(drvId) => setSelectedDriverId(drvId)}
             reconnecting={connectionState === 'reconnecting'}
+            showLegend
             className="live-map-canvas-admin"
           >
             {selectedDriver && (

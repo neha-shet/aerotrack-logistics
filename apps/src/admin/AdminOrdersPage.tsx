@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -33,6 +33,7 @@ import {
   formatPackageType,
   formatVehicleType,
 } from '../design-system/components.tsx';
+import { useDialogAccessibility } from '../design-system/useDialogA11y.ts';
 
 const REASSIGNABLE_STATUSES: readonly OrderStatus[] = [
   'PLACED',
@@ -49,6 +50,8 @@ function OrderSideDrawer({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+  useDialogAccessibility(true, onClose, drawerRef);
   const [cancelReason, setCancelReason] = useState('');
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -131,7 +134,7 @@ function OrderSideDrawer({
       aria-label="Order details"
       onClick={onClose}
     >
-      <div className="side-drawer" onClick={(e) => e.stopPropagation()}>
+      <div className="side-drawer" ref={drawerRef} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="side-drawer-header">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -613,7 +616,15 @@ export function AdminOrdersPage() {
                     <tr
                       key={order.id}
                       className="clickable-row"
+                      tabIndex={0}
+                      aria-label={`Inspect order ${order.orderNumber}`}
                       onClick={() => setSelectedOrderId(order.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedOrderId(order.id);
+                        }
+                      }}
                     >
                       <td style={{ whiteSpace: 'nowrap' }}>
                         <div style={{ fontWeight: 600, color: 'var(--color-ink)' }}>

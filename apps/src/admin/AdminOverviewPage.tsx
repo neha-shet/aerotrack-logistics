@@ -59,6 +59,7 @@ export function AdminOverviewPage() {
   const deliveredOrders = orders.filter((o) => o.status === 'DELIVERED');
   const failedOrders = orders.filter((o) => o.status === 'FAILED');
   const onlineDrivers = drivers.filter((d) => d.isActive && d.isOnline);
+  const freeDrivers = onlineDrivers.filter((d) => !d.activeOrderStatus);
   const completedAttempts = deliveredOrders.length + failedOrders.length;
   const completionRate =
     completedAttempts > 0 ? Math.round((deliveredOrders.length / completedAttempts) * 100) : null;
@@ -111,14 +112,10 @@ export function AdminOverviewPage() {
                 <span className="metric-label" style={{ margin: 0 }}>Drivers online</span>
                 <Truck size={17} strokeWidth={1.9} color="var(--color-success)" />
               </div>
-              <div className="metric-value">
-                {onlineDrivers.length}
-                <span style={{ fontSize: '0.95rem', fontWeight: 500, color: 'var(--color-ink-muted)' }}>
-                  {' '}
-                  / {drivers.length}
-                </span>
+              <div className="metric-value" style={{ fontSize: '1.35rem' }}>
+                {onlineDrivers.length} online, {freeDrivers.length} free
               </div>
-              <div className="metric-sub">Available across Bengaluru</div>
+              <div className="metric-sub">{drivers.length} active partners in Bengaluru</div>
             </div>
 
             <div className="card" style={{ padding: 'var(--space-4)' }}>
@@ -152,7 +149,7 @@ export function AdminOverviewPage() {
           </section>
 
           <div className="admin-overview-split">
-            <section className="card stack-md" aria-labelledby="map-overview-heading">
+            <section className="card stack-md" aria-labelledby="map-overview-heading" style={{ display: 'flex', flexDirection: 'column' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <h2 id="map-overview-heading" className="section-heading" style={{ margin: 0 }}>
                   Live Bengaluru map
@@ -188,7 +185,8 @@ export function AdminOverviewPage() {
                   lng: h.lng,
                   isActive: true,
                 }))}
-                className="pin-map-container"
+                showLegend
+                className="live-map-canvas-overview"
               />
             </section>
 

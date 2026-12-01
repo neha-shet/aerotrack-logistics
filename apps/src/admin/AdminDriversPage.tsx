@@ -1,8 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Plus, Truck, X } from 'lucide-react';
 import {
   formatDisplayName,
+  isValidEmail,
+  normalizeEmail,
+  normalizeIndianPhone,
+  validatePasswordRules,
   type AdminDriverSummary,
   type UserPublic,
   type VehicleType,
@@ -17,12 +21,15 @@ import {
   TableSkeleton,
   formatVehicleType,
 } from '../design-system/components.tsx';
+import { useDialogAccessibility } from '../design-system/useDialogA11y.ts';
 
 export function AdminDriversPage() {
   useRealtimeSync();
   const queryClient = useQueryClient();
 
   const [showAddModal, setShowAddModal] = useState(false);
+  const addModalRef = useRef<HTMLDivElement | null>(null);
+  useDialogAccessibility(showAddModal, () => setShowAddModal(false), addModalRef);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -46,9 +53,9 @@ export function AdminDriversPage() {
       apiFetch<{ driver: UserPublic }>('/api/v1/admin/drivers', {
         method: 'POST',
         body: JSON.stringify({
-          fullName: fullName.trim(),
-          email: email.trim(),
-          phone: phone.trim(),
+          fullName: formatDisplayName(fullName.trim()),
+          email: normalizeEmail(email),
+          phone: normalizeIndianPhone(phone) ?? phone.trim(),
           vehicleType,
           vehicleNumber: vehicleNumber.trim().toUpperCase(),
           tempPassword,
@@ -91,6 +98,27 @@ export function AdminDriversPage() {
   function handleAddSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
+    if (fullName.trim().length < 2) {
+      setFormError('Driver name must be at least 2 characters.');
+      return;
+    }
+    if (!isValidEmail(email)) {
+      setFormError('Please enter a valid email address.');
+      return;
+    }
+    if (!normalizeIndianPhone(phone)) {
+      setFormError('Please enter a valid 10-digit Indian mobile number starting with 6-9 (optional +91).');
+      return;
+    }
+    if (!/^KA-\d{2}-[A-Z]{1,2}-\d{4}$/i.test(vehicleNumber.trim())) {
+      setFormError('Vehicle number must follow Karnataka format (e.g. KA-01-AB-1234).');
+      return;
+    }
+    const pwCheck = validatePasswordRules(tempPassword, 'Temporary password');
+    if (!pwCheck.valid) {
+      setFormError(pwCheck.error!);
+      return;
+    }
     addDriverMutation.mutate();
   }
 
@@ -229,7 +257,7 @@ export function AdminDriversPage() {
           aria-labelledby="add-driver-title"
           onClick={() => setShowAddModal(false)}
         >
-          <div className="modal-dialog stack-md" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-dialog stack-md" ref={addModalRef} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <h2 id="add-driver-title" className="section-heading" style={{ margin: 0 }}>
                 Add delivery partner

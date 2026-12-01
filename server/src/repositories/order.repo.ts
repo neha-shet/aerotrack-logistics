@@ -3,6 +3,7 @@ import {
   DRIVER_STALE_THRESHOLD_SECONDS,
   formatDisplayName,
   isTerminalStatus,
+  type AdminAnalyticsResponse,
   type AdminLiveFleetDriver,
   type AdminLiveFleetResponse,
   type EligibleDriver,
@@ -547,5 +548,116 @@ export const OrderRepo = {
       lng: Number(r.lng),
       lastPingAt: r.last_ping_at.toISOString(),
     }));
+  },
+
+  async getAdminAnalytics(): Promise<AdminAnalyticsResponse> {
+    const pool = getDbPool();
+
+    const [summaryRes, dailyRes, driversRes] = await Promise.all([
+      pool.query<{
+        total_orders: string;
+        delivered_count: string;
+        failed_count: string;
+        total_revenue_inr: string;
+        total_distance_km: string;
+        avg_delivery_min: string | null;
+        on_time_count: string;
+        timed_delivered_count: string;
+      }>(
+        `SELECT
+           COUNT(*) AS total_orders,
+           COUNT(*) FILTER (WHERE status = 'DELIVERED') AS delivered_count,
+           COUNT(*) FILTER (WHERE status = 'FAILED') AS failed_count,
+           COALESCE(SUM(price_inr) FILTER (WHERE status = 'DELIVERED'), 0) AS total_revenue_inr,
+           COALESCE(SUM(distance_km), 0) AS total_distance_km,
+           AVG(EXTRACT(EPOCH FROM (delivered_at - picked_up_at)) / 60.0)
+             FILTER (WHERE status = 'DELIVERED' AND delivered_at IS NOT NULL AND picked_up_at IS NOT NULL) AS avg_delivery_min,
+           COUNT(*) FILTER (
+             WHERE status = 'DELIVERED'
+               AND delivered_at IS NOT NULL
+               AND picked_up_at IS NOT NULL
+               AND delivered_at <= picked_up_at + ((COALESCE(estimated_duration_min, 30) + 10) * INTERVAL '1 minute')
+           ) AS on_time_count,
+           COUNT(*) FILTER (
+             WHERE status = 'DELIVERED' AND delivered_at IS NOT NULL AND picked_up_at IS NOT NULL
+           ) AS timed_delivered_count
+         FROM orders`,
+      ),
+      pool.query<{
+        day_str: string;
+        label: string;
+        delivered: string;
+        failed: string;
+      }>(
+        `WITH days AS (
+           SELECT generate_series(
+             (NOW() AT TIME ZONE 'Asia/Kolkata')::date - 6,
+             (NOW() AT TIME ZONE 'Asia/Kolkata')::date,
+             '1 day'::interval
+           )::date AS d
+         )
+         SELECT
+           to_char(days.d, 'YYYY-MM-DD') AS day_str,
+           to_char(days.d, 'DD Mon') AS label,
+           COUNT(o.id) FILTER (WHERE o.status = 'DELIVERED') AS delivered,
+           COUNT(o.id) FILTER (WHERE o.status = 'FAILED') AS failed
+         FROM days
+         LEFT JOIN orders o
+           ON (COALESCE(o.delivered_at, o.updated_at) AT TIME ZONE 'Asia/Kolkata')::date = days.d
+           AND o.status IN ('DELIVERED', 'FAILED')
+         GROUP BY days.d
+         ORDER BY days.d ASC`,
+      ),
+      pool.query<{
+        driver_id: string;
+        full_name: string;
+        vehicle_number: string | null;
+        completed_count: string;
+        avg_delivery_min: string | null;
+      }>(
+        `SELECT
+           u.id AS driver_id,
+           u.full_name,
+           u.vehicle_number,
+           COUNT(o.id) AS completed_count,
+           AVG(EXTRACT(EPOCH FROM (o.delivered_at - o.picked_up_at)) / 60.0)
+             FILTER (WHERE o.delivered_at IS NOT NULL AND o.picked_up_at IS NOT NULL) AS avg_delivery_min
+         FROM orders o
+         JOIN users u ON u.id = o.driver_id
+         WHERE o.status = 'DELIVERED'
+         GROUP BY u.id, u.full_name, u.vehicle_number
+         ORDER BY completed_count DESC, avg_delivery_min ASC NULLS LAST
+         LIMIT 5`,
+      ),
+    ]);
+
+    const s = summaryRes.rows[0]!;
+    const timedCount = Number(s.timed_delivered_count);
+    const onTimeCount = Number(s.on_time_count);
+
+    return {
+      totalOrders: Number(s.total_orders),
+      deliveredCount: Number(s.delivered_count),
+      failedCount: Number(s.failed_count),
+      totalRevenueInr: Number(s.total_revenue_inr),
+      totalDistanceKm: Math.round(Number(s.total_distance_km) * 10) / 10,
+      avgDeliveryMin:
+        s.avg_delivery_min !== null ? Math.max(1, Math.round(Number(s.avg_delivery_min))) : null,
+      onTimePercent: timedCount > 0 ? Math.round((onTimeCount / timedCount) * 100) : null,
+      deliveriesByDay: dailyRes.rows.map((r) => ({
+        day: r.day_str,
+        label: r.label,
+        delivered: Number(r.delivered),
+        failed: Number(r.failed),
+      })),
+      topDrivers: driversRes.rows.map((r) => ({
+        driverId: r.driver_id,
+        fullName: formatDisplayName(r.full_name),
+        vehicleNumber: r.vehicle_number,
+        completedCount: Number(r.completed_count),
+        avgDeliveryMin:
+          r.avg_delivery_min !== null ? Math.max(1, Math.round(Number(r.avg_delivery_min))) : null,
+      })),
+    };
   },
 };
