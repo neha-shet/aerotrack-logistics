@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   Check,
   ClipboardList,
@@ -40,6 +41,7 @@ import {
   formatInr,
   formatPackageType,
 } from '../design-system/components.tsx';
+import { useDialogAccessibility } from '../design-system/useDialogA11y.ts';
 
 const PRIMARY_NEXT_STEP: Partial<
   Record<OrderStatus, { label: string; toStatus: OrderStatus }>
@@ -57,6 +59,11 @@ export function DriverJobPage() {
 
   const [showOtpForm, setShowOtpForm] = useState(false);
   const [otpInput, setOtpInput] = useState('');
+  const [showFailModal, setShowFailModal] = useState(false);
+  const [failReason, setFailReason] = useState('');
+  const [failError, setFailError] = useState<string | null>(null);
+  const failModalRef = useRef<HTMLDivElement | null>(null);
+  useDialogAccessibility(showFailModal, () => setShowFailModal(false), failModalRef);
   const [actionError, setActionError] = useState<string | null>(null);
   const [livePosition, setLivePosition] = useState<LiveDriverPosition | null>(null);
   const [geofencePrompt, setGeofencePrompt] = useState<GeofencePromptEvent | null>(null);
@@ -80,6 +87,30 @@ export function DriverJobPage() {
 
   const order = orderQuery.data?.order;
   const isActiveOrder = Boolean(order && ACTIVE_DRIVER_ORDER_STATUSES.includes(order.status));
+  const hasRealRoute = Boolean(order?.routeCoordinates && order.routeCoordinates.length >= 2);
+
+  const refetchOrder = orderQuery.refetch;
+  useEffect(() => {
+    if (!isActiveOrder || hasRealRoute) return;
+    let cancelled = false;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRetry = () => {
+      if (cancelled || attempt >= 4) return;
+      const delay = Math.min(10_000, 2000 * Math.pow(2, attempt));
+      attempt += 1;
+      timer = setTimeout(() => {
+        if (!cancelled) {
+          void refetchOrder().then(() => scheduleRetry());
+        }
+      }, delay);
+    };
+    scheduleRetry();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [isActiveOrder, hasRealRoute, refetchOrder]);
 
   useEffect(() => {
     if (order?.latestDriverPosition && isActiveOrder) {
@@ -117,28 +148,55 @@ export function DriverJobPage() {
   }, [order]);
 
   const transitionMutation = useMutation({
-    mutationFn: (toStatus: OrderStatus) =>
+    mutationFn: (payload: { toStatus: OrderStatus; note?: string }) =>
       apiFetch<{ order: Order }>(`/api/v1/orders/${order!.id}/transition`, {
         method: 'POST',
         body: JSON.stringify({
-          toStatus,
+          toStatus: payload.toStatus,
+          note: payload.note,
           lat: livePosition?.lat,
           lng: livePosition?.lng,
         }),
       }),
-    onSuccess: (_data, toStatus) => {
+    onSuccess: (_data, payload) => {
       setActionError(null);
+      setFailError(null);
+      setShowFailModal(false);
+      setFailReason('');
       setGeofencePrompt(null);
       void queryClient.invalidateQueries({ queryKey: ['order', order?.id] });
       void queryClient.invalidateQueries({ queryKey: ['driver', 'orders'] });
-      if (toStatus === 'PLACED') {
+      if (payload.toStatus === 'PLACED') {
         navigate('/driver', { replace: true });
       }
     },
     onError: (err) => {
-      setActionError(
-        err instanceof ApiClientError ? err.message : 'Unable to update order status.',
-      );
+      const msg = err instanceof ApiClientError ? err.message : 'Unable to update order status.';
+      if (showFailModal) {
+        setFailError(msg);
+      } else {
+        setActionError(msg);
+      }
+    },
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: (reason: string) =>
+      apiFetch<{ order: Order }>(`/api/v1/orders/${order!.id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }),
+    onSuccess: () => {
+      setActionError(null);
+      setFailError(null);
+      setShowFailModal(false);
+      setFailReason('');
+      setGeofencePrompt(null);
+      void queryClient.invalidateQueries({ queryKey: ['order', order?.id] });
+      void queryClient.invalidateQueries({ queryKey: ['driver', 'orders'] });
+    },
+    onError: (err) => {
+      setFailError(err instanceof ApiClientError ? err.message : 'Unable to cancel order.');
     },
   });
 
@@ -244,13 +302,21 @@ export function DriverJobPage() {
         <>
           {/* Live Route Map for Active Jobs */}
           {isActiveOrder && (
-            <BengaluruMap
-              pickup={{ lat: order.pickupLat, lng: order.pickupLng, label: 'Pickup' }}
-              drop={{ lat: order.dropLat, lng: order.dropLng, label: 'Drop-off' }}
-              routeCoordinates={order.routeCoordinates}
-              drivers={mapDrivers}
-              reconnecting={connectionState === 'reconnecting'}
-            />
+            <>
+              {!hasRealRoute && (
+                <div className="alert-error" role="status">
+                  <AlertCircle size={17} strokeWidth={2} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>Route unavailable, retrying</span>
+                </div>
+              )}
+              <BengaluruMap
+                pickup={{ lat: order.pickupLat, lng: order.pickupLng, label: 'Pickup' }}
+                drop={{ lat: order.dropLat, lng: order.dropLng, label: 'Drop-off' }}
+                routeCoordinates={hasRealRoute ? order.routeCoordinates : null}
+                drivers={mapDrivers}
+                reconnecting={connectionState === 'reconnecting'}
+              />
+            </>
           )}
 
           {/* PostGIS 100m Geofence Confirmation Prompt (Driver must confirm — never auto-transitions) */}
@@ -279,7 +345,7 @@ export function DriverJobPage() {
                   disabled={transitionMutation.isPending}
                   onClick={() => {
                     if (geofencePrompt.suggestedStatus === 'ARRIVED_AT_PICKUP') {
-                      transitionMutation.mutate('ARRIVED_AT_PICKUP');
+                      transitionMutation.mutate({ toStatus: 'ARRIVED_AT_PICKUP' });
                     } else {
                       setShowOtpForm(true);
                       setGeofencePrompt(null);
@@ -404,7 +470,7 @@ export function DriverJobPage() {
                   type="button"
                   className="btn btn-secondary btn-lg"
                   disabled={transitionMutation.isPending}
-                  onClick={() => transitionMutation.mutate('PLACED')}
+                  onClick={() => transitionMutation.mutate({ toStatus: 'PLACED' })}
                 >
                   <X size={18} strokeWidth={2} />
                   <span>Decline</span>
@@ -413,7 +479,7 @@ export function DriverJobPage() {
                   type="button"
                   className="btn btn-primary btn-lg"
                   disabled={transitionMutation.isPending}
-                  onClick={() => transitionMutation.mutate('ACCEPTED')}
+                  onClick={() => transitionMutation.mutate({ toStatus: 'ACCEPTED' })}
                 >
                   <Check size={18} strokeWidth={2} />
                   <span>Accept</span>
@@ -426,7 +492,7 @@ export function DriverJobPage() {
                 type="button"
                 className="btn btn-primary btn-lg btn-full"
                 disabled={transitionMutation.isPending}
-                onClick={() => transitionMutation.mutate(nextStep.toStatus)}
+                onClick={() => transitionMutation.mutate({ toStatus: nextStep.toStatus })}
               >
                 {transitionMutation.isPending ? 'Updating…' : nextStep.label}
               </button>
@@ -473,6 +539,9 @@ export function DriverJobPage() {
                     placeholder="••••"
                     className="otp-input-lg"
                   />
+                  <span style={{ fontSize: '0.8rem', color: 'var(--color-ink-secondary)' }}>
+                    Up to 5 attempts allowed. Ask the customer for the code at the door.
+                  </span>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 'var(--space-3)' }}>
                   <button
@@ -494,6 +563,28 @@ export function DriverJobPage() {
                   </button>
                 </div>
               </form>
+            )}
+
+            {(order.status === 'ASSIGNED' ||
+              order.status === 'ACCEPTED' ||
+              order.status === 'ARRIVED_AT_PICKUP' ||
+              order.status === 'PICKED_UP' ||
+              order.status === 'IN_TRANSIT') && (
+              <button
+                type="button"
+                className="btn btn-danger-outline btn-lg btn-full"
+                onClick={() => {
+                  setFailError(null);
+                  setShowFailModal(true);
+                }}
+              >
+                <AlertTriangle size={17} strokeWidth={2} />
+                <span>
+                  {order.status === 'PICKED_UP' || order.status === 'IN_TRANSIT'
+                    ? "Can't deliver / report a problem"
+                    : "Can't pick up / report a problem"}
+                </span>
+              </button>
             )}
           </section>
 
@@ -555,6 +646,95 @@ export function DriverJobPage() {
           </section>
         </>
       )}
+
+      {showFailModal && (() => {
+        const isPrePickup =
+          order?.status === 'ASSIGNED' ||
+          order?.status === 'ACCEPTED' ||
+          order?.status === 'ARRIVED_AT_PICKUP';
+        const isSubmitting = isPrePickup ? cancelMutation.isPending : transitionMutation.isPending;
+        return (
+          <div
+            className="modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="fail-dialog-title"
+            onClick={() => setShowFailModal(false)}
+          >
+            <div className="modal-dialog stack-md" ref={failModalRef} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <h2 id="fail-dialog-title" className="section-heading" style={{ margin: 0 }}>
+                  {isPrePickup ? 'Report pickup problem' : 'Report delivery problem'}
+                </h2>
+                <button
+                  type="button"
+                  className="btn-icon"
+                  onClick={() => setShowFailModal(false)}
+                  aria-label="Close problem dialog"
+                >
+                  <X size={18} strokeWidth={2} />
+                </button>
+              </div>
+              <p className="page-subtitle">
+                {isPrePickup
+                  ? `This cancels order ${order?.orderNumber} before pickup and notifies the customer and operations team.`
+                  : `This marks order ${order?.orderNumber} as failed and notifies the customer and operations team.`}
+              </p>
+              {failError && (
+                <div className="alert-error" role="alert">
+                  <AlertCircle size={17} strokeWidth={2} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>{failError}</span>
+                </div>
+              )}
+              <div className="field-group">
+                <label htmlFor="driver-fail-reason" className="field-label">
+                  Reason
+                </label>
+                <input
+                  id="driver-fail-reason"
+                  type="text"
+                  className="field-input"
+                  placeholder={
+                    isPrePickup
+                      ? 'e.g. Pickup store closed or package not ready'
+                      : 'e.g. Customer unreachable after 3 calls'
+                  }
+                  value={failReason}
+                  onChange={(e) => setFailReason(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 'var(--space-3)', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowFailModal(false)}
+                >
+                  {isPrePickup ? 'Back to pickup' : 'Keep delivering'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setFailError(null);
+                    if (failReason.trim().length < 3) {
+                      setFailError('Please enter a brief reason (at least 3 characters).');
+                      return;
+                    }
+                    if (isPrePickup) {
+                      cancelMutation.mutate(failReason.trim());
+                    } else {
+                      transitionMutation.mutate({ toStatus: 'FAILED', note: failReason.trim() });
+                    }
+                  }}
+                >
+                  {isSubmitting ? 'Submitting…' : isPrePickup ? 'Cancel order' : 'Mark as failed'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

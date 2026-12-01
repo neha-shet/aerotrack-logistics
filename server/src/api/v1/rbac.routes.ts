@@ -2,15 +2,25 @@ import { Router } from 'express';
 import type { Server as SocketServer } from 'socket.io';
 import { z } from 'zod';
 import {
+  AUDIT_EVENT_TYPES,
   BENGALURU_HUBS,
+  formatDisplayName,
+  isCommonPassword,
+  isValidEmail,
+  isValidIndianPhone,
   isWithinBengaluru,
+  normalizeEmail,
+  normalizeIndianPhone,
   ORDER_STATUSES,
   PACKAGE_TYPES,
 } from '@aerotrack/shared';
 import { requireAuth, requirePasswordChanged, requireRole } from '../../middleware/auth.ts';
+import { createRateLimiter } from '../../middleware/rateLimit.ts';
 import { AppError } from '../../middleware/errorHandler.ts';
 import { OrderRepo } from '../../repositories/order.repo.ts';
 import { UserRepo, mapUserRowToPublic } from '../../repositories/user.repo.ts';
+import { AuditService, extractRequestContext } from '../../services/audit.service.ts';
+import { LoginProtectionService } from '../../services/loginProtection.service.ts';
 import { AuthService } from '../../services/auth.service.ts';
 import { GeocodeService } from '../../services/geocode.service.ts';
 import { RoutingService } from '../../services/routing.service.ts';
@@ -25,13 +35,27 @@ const PackageTypeEnum = z.enum(PACKAGE_TYPES);
 const OrderStatusEnum = z.enum(ORDER_STATUSES);
 
 const CreateDriverSchema = z.object({
-  fullName: z.string().trim().min(2, 'Driver name must be at least 2 characters.').max(120),
-  email: z.string().trim().email('Please enter a valid email address.'),
+  fullName: z
+    .string()
+    .trim()
+    .min(2, 'Driver name must be at least 2 characters.')
+    .max(120)
+    .transform(formatDisplayName),
+  email: z
+    .string()
+    .trim()
+    .refine(isValidEmail, 'Please enter a valid email address.')
+    .transform(normalizeEmail),
   phone: z
     .string()
     .trim()
-    .regex(/^\+?[\d\s-]{10,16}$/, 'Please enter a valid 10-digit Indian phone number.'),
-  tempPassword: z.string().min(8, 'Temporary password must be at least 8 characters.').max(128),
+    .refine(isValidIndianPhone, 'Please enter a valid 10-digit Indian phone number starting with 6-9.')
+    .transform((val) => normalizeIndianPhone(val)!),
+  tempPassword: z
+    .string()
+    .min(8, 'Temporary password must be at least 8 characters.')
+    .max(128, 'Temporary password must be 128 characters or fewer.')
+    .refine((pw) => !isCommonPassword(pw), 'Temporary password is too common. Choose a stronger password.'),
   vehicleType: z.enum(['TWO_WHEELER', 'CARGO_AUTO', 'MINI_TRUCK']),
   vehicleNumber: z
     .string()
@@ -126,8 +150,15 @@ const FORBIDDEN_CLIENT_ORDER_FIELDS = [
 export function createRbacRouter(getIo?: () => SocketServer | undefined): Router {
   const router = Router();
 
+  const geocodeLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 30,
+    keyPrefix: 'geocode-proxy',
+    message: 'Too many address lookup requests. Please wait a moment and try again.',
+  });
+
   // ---------------- Bengaluru Geocoding Proxy ----------------
-  router.get('/geocode/search', requireAuth, requirePasswordChanged, async (req, res, next) => {
+  router.get('/geocode/search', requireAuth, requirePasswordChanged, geocodeLimiter, async (req, res, next) => {
     try {
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
       if (q.length < 3) {
@@ -141,7 +172,7 @@ export function createRbacRouter(getIo?: () => SocketServer | undefined): Router
     }
   });
 
-  router.get('/geocode/reverse', requireAuth, requirePasswordChanged, async (req, res, next) => {
+  router.get('/geocode/reverse', requireAuth, requirePasswordChanged, geocodeLimiter, async (req, res, next) => {
     try {
       const lat = Number(req.query.lat);
       const lng = Number(req.query.lng);
@@ -272,12 +303,25 @@ export function createRbacRouter(getIo?: () => SocketServer | undefined): Router
     '/orders/:id/cancel',
     requireAuth,
     requirePasswordChanged,
-    requireRole('CUSTOMER', 'ADMIN'),
+    requireRole('CUSTOMER', 'ADMIN', 'DRIVER'),
     async (req, res, next) => {
       try {
         const orderId = UuidParamSchema.parse(req.params.id);
         const parsed = CancelOrderSchema.parse(req.body ?? {});
         const result = await OrderService.cancelOrder(req.user!, orderId, parsed.reason, getIo?.());
+        const ctx = extractRequestContext(req);
+        await AuditService.record({
+          eventType: 'ORDER_CANCELLED',
+          actorId: req.user!.id,
+          actorEmail: req.user!.email,
+          actorRole: req.user!.role,
+          targetType: 'ORDER',
+          targetId: orderId,
+          result: 'SUCCESS',
+          ipAddress: ctx.ipAddress,
+          userAgent: ctx.userAgent,
+          metadata: { orderNumber: result.order.orderNumber, reason: parsed.reason ?? null },
+        });
         res.status(200).json(result);
       } catch (err) {
         next(err);
@@ -294,7 +338,32 @@ export function createRbacRouter(getIo?: () => SocketServer | undefined): Router
       try {
         const orderId = UuidParamSchema.parse(req.params.id);
         const parsed = DriverTransitionSchema.parse(req.body);
+        if (parsed.toStatus === 'FAILED' && (!parsed.note || parsed.note.trim().length < 3)) {
+          throw new AppError(
+            400,
+            'VALIDATION_ERROR',
+            'Please provide a brief reason (at least 3 characters) when reporting a delivery problem.',
+          );
+        }
         const result = await OrderService.driverTransition(req.user!, orderId, parsed, getIo?.());
+        if (parsed.toStatus === 'FAILED' && !result.idempotent) {
+          const ctx = extractRequestContext(req);
+          await AuditService.record({
+            eventType: 'ORDER_FAILED',
+            actorId: req.user!.id,
+            actorEmail: req.user!.email,
+            actorRole: req.user!.role,
+            targetType: 'ORDER',
+            targetId: orderId,
+            result: 'SUCCESS',
+            ipAddress: ctx.ipAddress,
+            userAgent: ctx.userAgent,
+            metadata: {
+              orderNumber: result.order.orderNumber,
+              reason: parsed.note?.trim() ?? null,
+            },
+          });
+        }
         res.status(200).json(result);
       } catch (err) {
         next(err);
@@ -450,6 +519,23 @@ export function createRbacRouter(getIo?: () => SocketServer | undefined): Router
           { reassign: parsed.reassign },
           getIo?.(),
         );
+        const ctx = extractRequestContext(req);
+        await AuditService.record({
+          eventType: 'ORDER_ASSIGNED',
+          actorId: req.user!.id,
+          actorEmail: req.user!.email,
+          actorRole: req.user!.role,
+          targetType: 'ORDER',
+          targetId: orderId,
+          result: 'SUCCESS',
+          ipAddress: ctx.ipAddress,
+          userAgent: ctx.userAgent,
+          metadata: {
+            orderNumber: result.order.orderNumber,
+            driverId: parsed.driverId,
+            reassign: parsed.reassign,
+          },
+        });
         res.status(200).json(result);
       } catch (err) {
         next(err);
@@ -466,6 +552,21 @@ export function createRbacRouter(getIo?: () => SocketServer | undefined): Router
       try {
         const fleet = await OrderRepo.getAdminLiveFleet();
         res.status(200).json(fleet);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.get(
+    '/admin/analytics',
+    requireAuth,
+    requirePasswordChanged,
+    requireRole('ADMIN'),
+    async (_req, res, next) => {
+      try {
+        const analytics = await OrderRepo.getAdminAnalytics();
+        res.status(200).json(analytics);
       } catch (err) {
         next(err);
       }
@@ -512,6 +613,19 @@ export function createRbacRouter(getIo?: () => SocketServer | undefined): Router
           startLat,
           startLng,
         });
+        const ctx = extractRequestContext(req);
+        await AuditService.record({
+          eventType: 'DRIVER_CREATED',
+          actorId: req.user!.id,
+          actorEmail: req.user!.email,
+          actorRole: req.user!.role,
+          targetType: 'USER',
+          targetId: driver.id,
+          result: 'SUCCESS',
+          ipAddress: ctx.ipAddress,
+          userAgent: ctx.userAgent,
+          metadata: { driverEmail: driver.email, vehicleNumber: driver.vehicleNumber },
+        });
         res.status(201).json({ driver });
       } catch (err) {
         next(err);
@@ -535,7 +649,88 @@ export function createRbacRouter(getIo?: () => SocketServer | undefined): Router
         if (!parsed.isActive) {
           disconnectDriverSockets(getIo?.(), driverId);
         }
+        const ctx = extractRequestContext(req);
+        await AuditService.record({
+          eventType: 'DRIVER_STATUS_CHANGED',
+          actorId: req.user!.id,
+          actorEmail: req.user!.email,
+          actorRole: req.user!.role,
+          targetType: 'USER',
+          targetId: driverId,
+          result: 'SUCCESS',
+          ipAddress: ctx.ipAddress,
+          userAgent: ctx.userAgent,
+          metadata: { driverEmail: updatedRow.email, isActive: parsed.isActive },
+        });
         res.status(200).json({ driver: mapUserRowToPublic(updatedRow) });
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  // Admin-only Security Audit Log (Activity)
+  const AuditLogsQuerySchema = z.object({
+    user: z.string().trim().max(120).optional(),
+    eventType: z.union([z.enum(AUDIT_EVENT_TYPES), z.literal('ALL')]).optional(),
+    page: z.coerce.number().int().min(1).optional(),
+    pageSize: z.coerce.number().int().min(1).max(100).optional(),
+  });
+
+  router.get(
+    '/admin/audit-logs',
+    requireAuth,
+    requirePasswordChanged,
+    requireRole('ADMIN'),
+    async (req, res, next) => {
+      try {
+        const parsed = AuditLogsQuerySchema.parse(req.query);
+        const result = await AuditService.listPaginated({
+          user: parsed.user,
+          eventType: parsed.eventType ?? 'ALL',
+          page: parsed.page,
+          pageSize: parsed.pageSize,
+        });
+        res.status(200).json(result);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  const ClearLockoutSchema = z
+    .object({
+      email: z.string().trim().optional(),
+      ip: z.string().trim().optional(),
+    })
+    .refine((d) => Boolean(d.email || d.ip), 'Provide an email address or IP address to clear.');
+
+  router.post(
+    '/admin/security/clear-lockout',
+    requireAuth,
+    requirePasswordChanged,
+    requireRole('ADMIN'),
+    async (req, res, next) => {
+      try {
+        const parsed = ClearLockoutSchema.parse(req.body);
+        await LoginProtectionService.clearLockout(parsed.email, parsed.ip);
+        const ctx = extractRequestContext(req);
+        await AuditService.record({
+          eventType: 'LOGIN_LOCKOUT_CLEARED',
+          actorId: req.user!.id,
+          actorEmail: req.user!.email,
+          actorRole: req.user!.role,
+          targetType: 'SESSION',
+          targetId: parsed.email || parsed.ip || null,
+          result: 'SUCCESS',
+          ipAddress: ctx.ipAddress,
+          userAgent: ctx.userAgent,
+          metadata: {
+            clearedEmail: parsed.email ?? null,
+            clearedIp: parsed.ip ?? null,
+          },
+        });
+        res.status(200).json({ ok: true });
       } catch (err) {
         next(err);
       }

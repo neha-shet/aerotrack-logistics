@@ -96,8 +96,11 @@ export function canRoleTriggerTransition(
     const driverTransitions: [OrderStatus, OrderStatus][] = [
       ['ASSIGNED', 'ACCEPTED'],
       ['ASSIGNED', 'PLACED'], // Decline
+      ['ASSIGNED', 'CANCELLED'],
       ['ACCEPTED', 'ARRIVED_AT_PICKUP'],
+      ['ACCEPTED', 'CANCELLED'],
       ['ARRIVED_AT_PICKUP', 'PICKED_UP'],
+      ['ARRIVED_AT_PICKUP', 'CANCELLED'],
       ['PICKED_UP', 'IN_TRANSIT'],
       ['IN_TRANSIT', 'DELIVERED'],
       ['PICKED_UP', 'FAILED'],

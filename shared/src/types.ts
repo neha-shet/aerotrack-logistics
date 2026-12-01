@@ -229,6 +229,73 @@ export interface PaginatedOrdersResponse {
   totalPages: number;
 }
 
+export const AUDIT_EVENT_TYPES = [
+  'LOGIN_SUCCESS',
+  'LOGIN_FAILED',
+  'LOGIN_LOCKED',
+  'LOGIN_LOCKOUT_CLEARED',
+  'LOGOUT',
+  'TOKEN_REUSE_DETECTED',
+  'PASSWORD_CHANGED',
+  'DRIVER_CREATED',
+  'DRIVER_STATUS_CHANGED',
+  'ORDER_ASSIGNED',
+  'ORDER_CANCELLED',
+  'ORDER_FAILED',
+] as const;
+
+export type AuditEventType = (typeof AUDIT_EVENT_TYPES)[number];
+
+export interface AuditLogEntry {
+  id: string;
+  eventType: AuditEventType;
+  actorId: string | null;
+  actorEmail: string | null;
+  actorRole: Role | null;
+  targetType: string | null;
+  targetId: string | null;
+  result: 'SUCCESS' | 'FAILURE' | 'BLOCKED';
+  ipAddress: string | null;
+  userAgent: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface PaginatedAuditLogsResponse {
+  logs: AuditLogEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface DailyDeliveryMetric {
+  day: string;
+  label: string;
+  delivered: number;
+  failed: number;
+}
+
+export interface TopDriverMetric {
+  driverId: string;
+  fullName: string;
+  vehicleNumber: string | null;
+  completedCount: number;
+  avgDeliveryMin: number | null;
+}
+
+export interface AdminAnalyticsResponse {
+  totalOrders: number;
+  deliveredCount: number;
+  failedCount: number;
+  totalRevenueInr: number;
+  totalDistanceKm: number;
+  avgDeliveryMin: number | null;
+  onTimePercent: number | null;
+  deliveriesByDay: DailyDeliveryMetric[];
+  topDrivers: TopDriverMetric[];
+}
+
 export interface DriverOrdersResponse {
   orders: Order[];
   isOnline: boolean;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ArrowLeft, Clock, KeyRound, Phone, Truck, X } from 'lucide-react';
@@ -24,11 +24,14 @@ import {
   formatPackageType,
   formatVehicleType,
 } from '../design-system/components.tsx';
+import { useDialogAccessibility } from '../design-system/useDialogA11y.ts';
 
 export function CustomerOrderDetailPage() {
   const { id } = useParams<{ id: string }>();
   const queryClient = useQueryClient();
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const cancelModalRef = useRef<HTMLDivElement | null>(null);
+  useDialogAccessibility(showCancelModal, () => setShowCancelModal(false), cancelModalRef);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [livePosition, setLivePosition] = useState<LiveDriverPosition | null>(null);
@@ -116,13 +119,39 @@ export function CustomerOrderDetailPage() {
     ];
   }, [isTrackable, livePosition, order]);
 
+  const hasRealRoute = Boolean(order?.routeCoordinates && order.routeCoordinates.length >= 2);
   const etaMinutes =
-    isTrackable
-      ? livePosition?.etaMin ?? order?.estimatedDurationMin ?? null
+    isTrackable && hasRealRoute
+      ? livePosition
+        ? livePosition.etaMin ?? null
+        : order?.estimatedDurationMin ?? null
       : null;
   const driverFirstName = order?.driverName
     ? formatDisplayName(order.driverName.split(' ')[0])
     : null;
+
+  const refetchOrder = orderQuery.refetch;
+  useEffect(() => {
+    if (!isTrackable || hasRealRoute) return;
+    let cancelled = false;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRetry = () => {
+      if (cancelled || attempt >= 4) return;
+      const delay = Math.min(10_000, 2000 * Math.pow(2, attempt));
+      attempt += 1;
+      timer = setTimeout(() => {
+        if (!cancelled) {
+          void refetchOrder().then(() => scheduleRetry());
+        }
+      }, delay);
+    };
+    scheduleRetry();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [isTrackable, hasRealRoute, refetchOrder]);
 
   return (
     <div className="stack-lg">
@@ -161,13 +190,19 @@ export function CustomerOrderDetailPage() {
               <BengaluruMap
                 pickup={{ lat: order.pickupLat, lng: order.pickupLng, label: 'Pickup' }}
                 drop={{ lat: order.dropLat, lng: order.dropLng, label: 'Drop-off' }}
-                routeCoordinates={order.routeCoordinates}
+                routeCoordinates={hasRealRoute ? order.routeCoordinates : null}
                 drivers={mapDrivers}
                 reconnecting={connectionState === 'reconnecting'}
               />
             )}
 
             <section className={isTrackable ? 'eta-sheet-card stack-md' : 'card stack-md'}>
+              {isTrackable && !hasRealRoute && (
+                <div className="alert-error" role="status">
+                  <AlertCircle size={17} strokeWidth={2} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>Route unavailable, retrying</span>
+                </div>
+              )}
               <div className="meta-row">
                 <div>
                   <h1 className="page-title" style={{ fontSize: '1.3rem', marginBottom: 2 }}>
@@ -182,6 +217,29 @@ export function CustomerOrderDetailPage() {
                 </div>
                 <StatusBadge status={order.status} />
               </div>
+
+              {order.status === 'FAILED' && (
+                <div className="alert-error" role="alert">
+                  <AlertCircle size={17} strokeWidth={2} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>
+                    Delivery could not be completed:{' '}
+                    {order.events?.find((ev) => ev.toStatus === 'FAILED')?.note ||
+                      'Reported by delivery partner.'}
+                  </span>
+                </div>
+              )}
+
+              {order.status === 'CANCELLED' && (
+                <div className="alert-error" role="alert">
+                  <AlertCircle size={17} strokeWidth={2} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <span>
+                    Order cancelled:{' '}
+                    {order.cancelReason ||
+                      order.events?.find((ev) => ev.toStatus === 'CANCELLED')?.note ||
+                      'Cancelled before pickup.'}
+                  </span>
+                </div>
+              )}
 
               {isTrackable && livePosition?.remainingKm !== null && livePosition?.remainingKm !== undefined && (
                 <div
@@ -258,10 +316,10 @@ export function CustomerOrderDetailPage() {
                     <KeyRound size={17} strokeWidth={2} color="var(--color-primary)" />
                     <div>
                       <div style={{ fontWeight: 600, color: 'var(--color-ink)', fontSize: '0.9rem' }}>
-                        Delivery OTP
+                        Delivery confirmation code
                       </div>
                       <div style={{ fontSize: '0.8rem', color: 'var(--color-ink-secondary)' }}>
-                        Share at handover to confirm delivery
+                        Share this code only with the driver at the door
                       </div>
                     </div>
                   </div>
@@ -380,7 +438,7 @@ export function CustomerOrderDetailPage() {
           aria-labelledby="cancel-dialog-title"
           onClick={() => setShowCancelModal(false)}
         >
-          <div className="modal-dialog stack-md" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-dialog stack-md" ref={cancelModalRef} tabIndex={-1} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <h2 id="cancel-dialog-title" className="section-heading" style={{ margin: 0 }}>
                 Cancel this order?

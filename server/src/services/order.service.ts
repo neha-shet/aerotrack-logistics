@@ -376,7 +376,7 @@ export const OrderService = {
     io?: SocketServer,
   ): Promise<{ order: Order; idempotent: boolean }> {
     const cleanReason = reason?.trim() || '';
-    if (actor.role === 'ADMIN' && cleanReason.length < 3) {
+    if ((actor.role === 'ADMIN' || actor.role === 'DRIVER') && cleanReason.length < 3) {
       throw new AppError(
         400,
         'VALIDATION_ERROR',
@@ -407,8 +407,8 @@ export const OrderService = {
       if (actor.role === 'CUSTOMER' && order.customer_id !== actor.id) {
         throw new AppError(403, 'FORBIDDEN', 'You can only cancel your own orders.');
       }
-      if (actor.role === 'DRIVER') {
-        throw new AppError(403, 'FORBIDDEN', 'Drivers cannot cancel orders.');
+      if (actor.role === 'DRIVER' && order.driver_id !== actor.id) {
+        throw new AppError(403, 'FORBIDDEN', 'You can only cancel orders assigned to you.');
       }
 
       if (order.status === 'CANCELLED') {
