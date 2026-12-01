@@ -2,11 +2,20 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { Response } from 'express';
-import type { Role, UserPublic, VehicleType } from '@aerotrack/shared';
+import {
+  formatDisplayName,
+  normalizeEmail,
+  normalizeIndianPhone,
+  validatePasswordRules,
+  type Role,
+  type UserPublic,
+  type VehicleType,
+} from '@aerotrack/shared';
 import { config } from '../config/env.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { mapUserRowToPublic, UserRepo } from '../repositories/user.repo.ts';
 import { TokenRepo } from '../repositories/token.repo.ts';
+import { AuditService } from './audit.service.ts';
 
 export const ACCESS_COOKIE_NAME = 'at_access';
 export const REFRESH_COOKIE_NAME = 'at_refresh';
@@ -122,15 +131,18 @@ export const AuthService = {
     phone: string;
     password: string;
   }) {
-    const existing = await UserRepo.findByEmail(input.email);
+    const email = normalizeEmail(input.email);
+    const phone = normalizeIndianPhone(input.phone) ?? input.phone.trim();
+    const fullName = formatDisplayName(input.fullName);
+    const existing = await UserRepo.findByEmail(email);
     if (existing) {
       throw new AppError(409, 'EMAIL_EXISTS', 'An account with this email already exists.');
     }
     const passwordHash = await bcrypt.hash(input.password, BCRYPT_ROUNDS);
     const created = await UserRepo.createCustomer({
-      fullName: input.fullName,
-      email: input.email,
-      phone: input.phone,
+      fullName,
+      email,
+      phone,
       passwordHash,
     });
     return issueSession(mapUserRowToPublic(created));
@@ -146,15 +158,18 @@ export const AuthService = {
     startLat: number;
     startLng: number;
   }): Promise<UserPublic> {
-    const existing = await UserRepo.findByEmail(input.email);
+    const email = normalizeEmail(input.email);
+    const phone = normalizeIndianPhone(input.phone) ?? input.phone.trim();
+    const fullName = formatDisplayName(input.fullName);
+    const existing = await UserRepo.findByEmail(email);
     if (existing) {
       throw new AppError(409, 'EMAIL_EXISTS', 'A user with this email already exists.');
     }
     const passwordHash = await bcrypt.hash(input.tempPassword, BCRYPT_ROUNDS);
     const created = await UserRepo.createDriver({
-      fullName: input.fullName,
-      email: input.email,
-      phone: input.phone,
+      fullName,
+      email,
+      phone,
       passwordHash,
       vehicleType: input.vehicleType,
       vehicleNumber: input.vehicleNumber,
@@ -164,7 +179,10 @@ export const AuthService = {
     return mapUserRowToPublic(created);
   },
 
-  async refresh(rawRefreshToken: string | undefined) {
+  async refresh(
+    rawRefreshToken: string | undefined,
+    ctx?: { ipAddress: string | null; userAgent: string | null },
+  ) {
     if (!rawRefreshToken) {
       throw new AppError(401, 'REFRESH_TOKEN_MISSING', 'Session expired. Please sign in again.');
     }
@@ -178,6 +196,18 @@ export const AuthService = {
     // Reuse detection: if an already-revoked token is replayed, revoke the entire family
     if (stored.revoked_at !== null) {
       await TokenRepo.revokeFamily(stored.family_id);
+      const owner = await UserRepo.findById(stored.user_id);
+      await AuditService.record({
+        eventType: 'TOKEN_REUSE_DETECTED',
+        actorId: stored.user_id,
+        actorEmail: owner?.email ?? null,
+        actorRole: owner?.role ?? null,
+        targetType: 'SESSION',
+        targetId: stored.family_id,
+        result: 'BLOCKED',
+        ipAddress: ctx?.ipAddress ?? null,
+        userAgent: ctx?.userAgent ?? null,
+      });
       throw new AppError(
         401,
         'TOKEN_REUSE_DETECTED',
@@ -201,15 +231,39 @@ export const AuthService = {
     return issueSession(mapUserRowToPublic(userRow), stored.family_id);
   },
 
-  async logout(rawRefreshToken: string | undefined): Promise<void> {
+  async logout(
+    rawRefreshToken: string | undefined,
+    ctx?: { ipAddress: string | null; userAgent: string | null },
+  ): Promise<void> {
     if (!rawRefreshToken) return;
     const stored = await TokenRepo.findByHash(hashToken(rawRefreshToken));
     if (stored) {
       await TokenRepo.revokeFamily(stored.family_id);
+      const owner = await UserRepo.findById(stored.user_id);
+      await AuditService.record({
+        eventType: 'LOGOUT',
+        actorId: stored.user_id,
+        actorEmail: owner?.email ?? null,
+        actorRole: owner?.role ?? null,
+        targetType: 'SESSION',
+        targetId: stored.family_id,
+        result: 'SUCCESS',
+        ipAddress: ctx?.ipAddress ?? null,
+        userAgent: ctx?.userAgent ?? null,
+      });
     }
   },
 
-  async changePassword(userId: string, currentPassword: string, newPassword: string) {
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+    ctx?: { ipAddress: string | null; userAgent: string | null },
+  ) {
+    const pwPolicy = validatePasswordRules(newPassword, 'New password');
+    if (!pwPolicy.valid) {
+      throw new AppError(400, 'WEAK_PASSWORD', pwPolicy.error!);
+    }
     const row = await UserRepo.findById(userId);
     if (!row || !row.is_active) {
       throw new AppError(401, 'UNAUTHORIZED', 'Account not found.');
@@ -218,14 +272,29 @@ export const AuthService = {
     if (!matches) {
       throw new AppError(400, 'INVALID_CURRENT_PASSWORD', 'Current password is incorrect.');
     }
-    if (currentPassword === newPassword) {
-      throw new AppError(400, 'PASSWORD_UNCHANGED', 'New password must be different from your current password.');
+    if (currentPassword === newPassword || (await bcrypt.compare(newPassword, row.password_hash))) {
+      throw new AppError(
+        400,
+        'PASSWORD_UNCHANGED',
+        'New password must be different from your current or temporary password.',
+      );
     }
     const nextHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
     const updated = await UserRepo.updatePassword(userId, nextHash);
     if (!updated) {
       throw new AppError(404, 'USER_NOT_FOUND', 'User not found.');
     }
+    await AuditService.record({
+      eventType: 'PASSWORD_CHANGED',
+      actorId: updated.id,
+      actorEmail: updated.email,
+      actorRole: updated.role,
+      targetType: 'USER',
+      targetId: updated.id,
+      result: 'SUCCESS',
+      ipAddress: ctx?.ipAddress ?? null,
+      userAgent: ctx?.userAgent ?? null,
+    });
     await TokenRepo.revokeAllForUser(userId);
     return issueSession(mapUserRowToPublic(updated));
   },

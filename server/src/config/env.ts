@@ -21,6 +21,13 @@ const EnvSchema = z.object({
     .transform((v) => v === 'true'),
   OSRM_BASE_URL: z.string().url().default('https://router.project-osrm.org'),
   NOMINATIM_BASE_URL: z.string().url().default('https://nominatim.openstreetmap.org'),
+  VITE_MAP_TILE_URL: z.string().optional(),
+  API_ORIGIN: z.string().optional(),
+  TRUST_PROXY: z.string().optional(),
+  SERVE_STATIC: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
 });
 
 export class AuthConfigurationError extends Error {
@@ -44,10 +51,28 @@ export interface AppConfig {
   cookieSecure: boolean;
   osrmBaseUrl: string;
   nominatimBaseUrl: string;
+  mapTileOrigin: string;
+  apiOrigin: string | null;
+  trustProxy: boolean | number;
+  serveStatic: boolean;
 }
 
 const DEV_ACCESS_FALLBACK = 'aerotrack-dev-access-secret-do-not-use-in-prod-32chars';
 const DEV_REFRESH_FALLBACK = 'aerotrack-dev-refresh-secret-do-not-use-in-prod-32chars';
+
+function extractOriginSafe(rawUrl: string | undefined, fallback: string): string {
+  if (!rawUrl) return fallback;
+  try {
+    const sanitized = rawUrl.replace(/\{s\}/g, 'a').replace(/\{[zxyr]\}/g, '0');
+    const origin = new URL(sanitized).origin;
+    if (rawUrl.includes('{s}.')) {
+      return origin.replace('://a.', '://*.');
+    }
+    return origin;
+  } catch {
+    return fallback;
+  }
+}
 
 export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = EnvSchema.parse(rawEnv);
@@ -73,6 +98,15 @@ export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  const trustProxy =
+    parsed.TRUST_PROXY !== undefined
+      ? parsed.TRUST_PROXY === 'true' || parsed.TRUST_PROXY === '1'
+        ? 1
+        : false
+      : parsed.NODE_ENV === 'production'
+        ? 1
+        : false;
+
   return {
     nodeEnv: parsed.NODE_ENV,
     port: parsed.PORT,
@@ -86,6 +120,10 @@ export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): AppConfig {
     cookieSecure: parsed.NODE_ENV === 'production' ? true : parsed.COOKIE_SECURE,
     osrmBaseUrl: parsed.OSRM_BASE_URL,
     nominatimBaseUrl: parsed.NOMINATIM_BASE_URL,
+    mapTileOrigin: extractOriginSafe(parsed.VITE_MAP_TILE_URL, 'https://tile.openstreetmap.org'),
+    apiOrigin: parsed.API_ORIGIN?.trim() || null,
+    trustProxy,
+    serveStatic: parsed.NODE_ENV === 'production' || parsed.SERVE_STATIC,
   };
 }
 

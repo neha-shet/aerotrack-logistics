@@ -7,6 +7,7 @@ let redisClient: Redis | null = null;
 export function getRedisClient(): Redis {
   if (!redisClient) {
     redisClient = new Redis(config.redisUrl, {
+      keyPrefix: process.env.REDIS_KEY_PREFIX || undefined,
       lazyConnect: true,
       maxRetriesPerRequest: 1,
       connectTimeout: 2000,

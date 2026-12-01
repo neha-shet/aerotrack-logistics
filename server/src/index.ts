@@ -1,4 +1,5 @@
 import http from 'node:http';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -18,10 +19,56 @@ import { logger } from './lib/logger.ts';
 
 export function createServerApp(options?: {
   loginRateLimitMax?: number;
+  lockoutMaxAttempts?: number;
+  lockoutDurationMs?: number;
   telemetryMinIntervalMs?: number;
 }) {
   const app = express();
-  app.use(helmet());
+
+  // Trust Render / reverse-proxy only when explicitly configured (1 hop in prod, disabled in local dev/test)
+  app.set('trust proxy', config.trustProxy);
+
+  const envOrigins = [
+    ...config.clientOrigin.split(',').map((o) => o.trim()),
+    ...(config.apiOrigin ? [config.apiOrigin.trim()] : []),
+  ].filter(Boolean);
+
+  const wsOrigins = envOrigins
+    .map((o) => o.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:'))
+    .filter((o) => o.startsWith('ws:') || o.startsWith('wss:'));
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+          imgSrc: ["'self'", 'data:', 'blob:', config.mapTileOrigin],
+          connectSrc: ["'self'", ...envOrigins, ...wsOrigins],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          upgradeInsecureRequests: config.nodeEnv === 'production' ? [] : null,
+        },
+      },
+      frameguard: { action: 'deny' },
+      hsts:
+        config.nodeEnv === 'production'
+          ? { maxAge: 31_536_000, includeSubDomains: true, preload: true }
+          : false,
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    }),
+  );
+
+  // Allow geolocation strictly for self (used by driver GPS tracking and customer pickup locator)
+  app.use((_req, res, next) => {
+    res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=()');
+    next();
+  });
+
   app.use(
     cors({
       origin(origin, callback) {
@@ -50,9 +97,30 @@ export function createServerApp(options?: {
     });
   });
 
-  app.use('/api/v1/auth', createAuthRouter({ loginRateLimitMax: options?.loginRateLimitMax }));
+  app.use(
+    '/api/v1/auth',
+    createAuthRouter({
+      loginRateLimitMax: options?.loginRateLimitMax,
+      lockoutMaxAttempts: options?.lockoutMaxAttempts,
+      lockoutDurationMs: options?.lockoutDurationMs,
+    }),
+  );
   let ioRef: ReturnType<typeof attachSocketServer> | undefined;
   app.use('/api/v1', createRbacRouter(() => ioRef));
+
+  // Serve built frontend SPA in production (or when SERVE_STATIC=true) with identical security headers
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const appsDistDir = path.resolve(__dirname, '../../apps/dist');
+  if (config.serveStatic && fs.existsSync(appsDistDir)) {
+    app.use(express.static(appsDistDir, { index: false }));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/') || req.path.startsWith('/socket.io/')) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(appsDistDir, 'index.html'));
+    });
+  }
 
   app.use((_req, res) => {
     res.status(404).json({

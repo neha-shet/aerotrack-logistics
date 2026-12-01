@@ -3,7 +3,7 @@
   "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "AeroTrack \u2014 Three-role Bengaluru delivery tracking platform (Customer, Driver, Admin)",
+  "description": "AeroTrack — Three-role Bengaluru delivery tracking platform (Customer, Driver, Admin)",
   "workspaces": [
     "shared",
     "server",
@@ -18,13 +18,17 @@
     "db:migrate": "npm --workspace=server run db:migrate",
     "db:seed": "npm --workspace=server run db:seed",
     "db:setup": "npm run db:migrate && npm run db:seed",
+    "demo:reset": "tsx server/src/db/resetDemo.ts",
+    "audit:prune": "tsx server/src/db/pruneAuditLogs.ts",
     "verify:coords": "tsx scripts/verify_bengaluru_coords.ts",
     "test": "vitest run"
   },
   "devDependencies": {
+    "@testing-library/react": "^16.3.3",
     "concurrently": "^9.1.0",
+    "jsdom": "^26.1.0",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vitest": "^3.2.7"
   },
   "engines": {
     "node": ">=20.0.0"

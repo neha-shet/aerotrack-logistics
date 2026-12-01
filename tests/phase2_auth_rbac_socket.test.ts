@@ -476,4 +476,48 @@ describe('Phase 2: Authentication, CSRF/CORS, Rotating Cookies, API RBAC & Socke
       await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     }
   });
+
+  it('10. rejects invalid/14-digit phone numbers on signup and normalizes valid Indian numbers', async () => {
+    const badRes = await fetch(`${baseUrl}/api/v1/auth/signup`, {
+      method: 'POST',
+      headers: CSRF_HEADERS,
+      body: JSON.stringify({
+        fullName: 'rohan sharma',
+        email: 'rohan.phone@example.in',
+        phone: '98450123456789',
+        password: 'Password@123',
+      }),
+    });
+    expect(badRes.status).toBe(400);
+
+    const badPrefixRes = await fetch(`${baseUrl}/api/v1/auth/signup`, {
+      method: 'POST',
+      headers: CSRF_HEADERS,
+      body: JSON.stringify({
+        fullName: 'rohan sharma',
+        email: 'rohan.phone2@example.in',
+        phone: '4845012345',
+        password: 'Password@123',
+      }),
+    });
+    expect(badPrefixRes.status).toBe(400);
+
+    const goodRes = await fetch(`${baseUrl}/api/v1/auth/signup`, {
+      method: 'POST',
+      headers: CSRF_HEADERS,
+      body: JSON.stringify({
+        fullName: 'rohan sharma',
+        email: 'Rohan.Good@Example.IN',
+        phone: '9845099887',
+        password: 'Password@123',
+      }),
+    });
+    expect(goodRes.status).toBe(201);
+    const body = (await goodRes.json()) as {
+      user: { fullName: string; email: string; phone: string };
+    };
+    expect(body.user.fullName).toBe('Rohan Sharma');
+    expect(body.user.email).toBe('rohan.good@example.in');
+    expect(body.user.phone).toBe('+91 98450 99887');
+  });
 });
