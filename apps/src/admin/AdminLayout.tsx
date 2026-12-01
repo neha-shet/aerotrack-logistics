@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   BarChart3,
   LayoutDashboard,
   LogOut,
@@ -20,6 +21,7 @@ const ADMIN_NAV_ITEMS = [
   { to: '/admin/drivers', label: 'Drivers', icon: Truck, end: false },
   { to: '/admin/live-map', label: 'Live map', icon: Map, end: false },
   { to: '/admin/analytics', label: 'Analytics', icon: BarChart3, end: false },
+  { to: '/admin/activity', label: 'Activity', icon: Activity, end: false },
 ] as const;
 
 export function AdminLayout() {

@@ -24,6 +24,7 @@ import { AdminOrdersPage } from './admin/AdminOrdersPage.tsx';
 import { AdminDriversPage } from './admin/AdminDriversPage.tsx';
 import { AdminLiveMapPage } from './admin/AdminLiveMapPage.tsx';
 import { AdminAnalyticsPage } from './admin/AdminAnalyticsPage.tsx';
+import { AdminActivityPage } from './admin/AdminActivityPage.tsx';
 import { InternalHealthPage } from './admin/InternalHealthPage.tsx';
 
 const queryClient = new QueryClient({
@@ -91,6 +92,7 @@ export function App() {
                 <Route path="drivers" element={<AdminDriversPage />} />
                 <Route path="live-map" element={<AdminLiveMapPage />} />
                 <Route path="analytics" element={<AdminAnalyticsPage />} />
+                <Route path="activity" element={<AdminActivityPage />} />
                 <Route path="*" element={<Navigate to="/admin" replace />} />
               </Route>
               <Route path="/internal/health" element={<InternalHealthPage />} />
