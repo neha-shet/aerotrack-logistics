@@ -1,27 +1,66 @@
 # ====================================================================
 # RENDER BLUEPRINT INFRASTRUCTURE-AS-CODE (render.yaml)
-# Production Deployment for AeroTrack Real-Time Logistics Platform
+# Production Deployment for AeroTrack Bengaluru Logistics Platform
 # ====================================================================
 
+databases:
+  - name: aerotrack-postgres
+    plan: free # PostGIS extension is enabled automatically by migration 001_initial_schema.sql
+    databaseName: aerotrack
+    user: aerotrack
+
 services:
+  - type: keyvalue
+    name: aerotrack-redis
+    plan: free
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: [] # Internal Render private network only
+
   - type: web
-    name: aerotrack-logistics-engine
-    env: node
-    plan: standard
-    buildCommand: npm ci
-    startCommand: node server.js
+    name: aerotrack-logistics
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: node server/dist/index.js
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
     envVars:
       - key: NODE_ENV
         value: production
       - key: PORT
-        value: 10000
-      # Neon / Supabase PostGIS Connection String
+        value: "10000"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: CLIENT_ORIGIN
+        sync: false # e.g. https://aerotrack-logistics.onrender.com
+      - key: API_ORIGIN
+        sync: false # e.g. https://aerotrack-logistics.onrender.com
+      - key: VITE_MAP_TILE_URL
+        value: https://tile.openstreetmap.org/{z}/{x}/{y}.png
+      - key: VITE_MAP_ATTRIBUTION
+        value: "© OpenStreetMap contributors"
       - key: DATABASE_URL
-        sync: false # Set in Render Dashboard from Neon/Supabase
-      # Upstash Serverless Redis Connection URL
+        fromDatabase:
+          name: aerotrack-postgres
+          property: connectionString
       - key: REDIS_URL
-        sync: false # Set in Render Dashboard from Upstash
-      - key: JWT_SECRET
+        fromService:
+          type: keyvalue
+          name: aerotrack-redis
+          property: connectionString
+      - key: JWT_ACCESS_SECRET
         generateValue: true
-    healthCheckPath: /api/status
-    autoDeploy: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ALLOW_DEMO_SEED
+        value: "false" # Set to "true" ONLY on public demo instances with strong demo passwords below
+      - key: DEMO_DRIVER_PASSWORD
+        sync: false
+      - key: DEMO_CUSTOMER_PASSWORD
+        sync: false
