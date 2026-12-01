@@ -8,6 +8,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { config } from './config/env.ts';
 import { checkDbHealth, closeDbPool } from './db/pool.ts';
+import { runStartupBootstrap } from './db/bootstrap.ts';
 import { createAuthRouter } from './api/v1/auth.routes.ts';
 import { createRbacRouter } from './api/v1/rbac.routes.ts';
 import { csrfProtection, isAllowedOrigin } from './middleware/csrf.ts';
@@ -146,21 +147,33 @@ const isMain =
     path.resolve(process.argv[1]!).toLowerCase();
 
 if (isMain) {
-  const { httpServer, io } = createServerApp();
-  httpServer.listen(config.port, () => {
-    logger.info({ port: config.port }, `AeroTrack API listening on http://localhost:${config.port}`);
-    console.log(`AeroTrack API listening on http://localhost:${config.port}`);
-  });
+  const start = async () => {
+    if (process.env.RUN_MIGRATIONS_ON_START === 'true') {
+      await runStartupBootstrap(process.env);
+    }
 
-  const shutdown = async () => {
-    stopTelemetryTimers();
-    await flushLocationHistoryBatch();
-    io.close();
-    httpServer.close();
-    await closeRedisClient();
-    await closeDbPool();
-    process.exit(0);
+    const { httpServer, io } = createServerApp();
+    httpServer.listen(config.port, () => {
+      logger.info({ port: config.port }, `AeroTrack API listening on http://localhost:${config.port}`);
+      console.log(`AeroTrack API listening on http://localhost:${config.port}`);
+    });
+
+    const shutdown = async () => {
+      stopTelemetryTimers();
+      await flushLocationHistoryBatch();
+      io.close();
+      httpServer.close();
+      await closeRedisClient();
+      await closeDbPool();
+      process.exit(0);
+    };
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
   };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+
+  start().catch((err) => {
+    logger.fatal({ err }, 'Server startup failed');
+    console.error('Server startup failed:', err);
+    process.exit(1);
+  });
 }

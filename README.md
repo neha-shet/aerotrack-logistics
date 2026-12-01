@@ -5,7 +5,7 @@
 
 AeroTrack is a three-role hyperlocal delivery and live-tracking platform built for Bengaluru (`Customer`, `Driver`, and `Admin`). It pairs a React + Leaflet web application with an Express + Socket.IO + PostgreSQL/PostGIS + Redis backend, strict state-machine enforcement, and real-time driver telemetry.
 
-- **Live Demo (Render)**: `https://aerotrack-logistics.onrender.com` *(deploy using [`render.yaml`](render.yaml); see [Deployment on Render](#deployment-on-render))*
+- **Live demo**: coming soon *(replace this line with your deployed Render URL after Blueprint deploy)*
 
 ---
 
@@ -133,9 +133,10 @@ Displayed both here and on the **Admin Analytics** page:
 | --- | --- | --- | --- |
 | `NODE_ENV` | Yes | `development` / `production` | Controls production security checks and static serving |
 | `PORT` | No | `4000` (`10000` on Render) | HTTP & Socket.IO server port |
+| `RUN_MIGRATIONS_ON_START` | Render | `"true"` on Render, `"false"` locally | Runs migrations, initial admin creation, and optional demo seed idempotently on server boot |
 | `TRUST_PROXY` | Prod | `1` (behind Render/reverse proxy) | Express `trust proxy` hop count for real client IP |
 | `CLIENT_ORIGIN` | Yes | `http://localhost:5173` | Allowed CORS + Socket.IO + CSP origin |
-| `API_ORIGIN` | Prod | `https://aerotrack-logistics.onrender.com` | Public API origin added to CSP `connect-src` |
+| `API_ORIGIN` | Prod | `https://your-service.onrender.com` | Public API origin added to CSP `connect-src` |
 | `COOKIE_SECURE` | Prod | `true` in HTTPS prod | Sets `Secure` attribute on auth cookies |
 | `DATABASE_URL` | Yes | `postgres://postgres:postgrespassword@localhost:5432/aerotrack` | PostgreSQL + PostGIS connection string |
 | `REDIS_URL` | Yes | `redis://localhost:6379` | Redis connection string |
@@ -187,16 +188,13 @@ npm run demo:reset
    - **Managed PostgreSQL** (`aerotrack-postgres`); migration [`001_initial_schema.sql`](server/src/db/migrations/001_initial_schema.sql) automatically runs `CREATE EXTENSION IF NOT EXISTS postgis`.
    - **Managed Key Value / Redis** (`aerotrack-redis`).
 3. Set `CLIENT_ORIGIN`, `API_ORIGIN`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in the Render dashboard (`JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` are auto-generated).
-4. Run initial migrations and admin seed once from the Render Shell:
-   ```bash
-   npm run db:setup
-   ```
+4. **Automatic Free-Tier Startup Bootstrap**: `render.yaml` sets `RUN_MIGRATIONS_ON_START=true`, so no paid Render Shell is required. On first boot the server idempotently runs migrations (`CREATE EXTENSION IF NOT EXISTS postgis`), creates the initial admin from `ADMIN_EMAIL`/`ADMIN_PASSWORD` if none exists, and seeds demo drivers/customers only when `ALLOW_DEMO_SEED=true`. Subsequent restarts skip already-applied migrations and existing accounts.
 5. **HTTPS, WebSockets & Mobile GPS**: Render terminates TLS at the edge (`TRUST_PROXY=1`), enabling `wss://` Socket.IO upgrades, `Secure` HTTP-only cookies (`COOKIE_SECURE=true`), and browser Geolocation API access on mobile devices.
 
 ### Free-Tier & External Service Limits
-- **Render Free Web Service**: Spins down after 15 minutes of inactivity (~30–50s cold start on first request).
-- **Render Free PostgreSQL**: Expires after 30 days unless upgraded to a paid plan.
-- **Public OSRM / Nominatim / OpenStreetMap Tiles**: Subject to public rate limits and acceptable-use policies (no heavy bulk scraping). For production traffic, replace `OSRM_BASE_URL`, `NOMINATIM_BASE_URL`, and `VITE_MAP_TILE_URL` with self-hosted instances or commercial providers (e.g. Mapbox, MapTiler, Stadia Maps, or a dedicated OSRM container).
+- **Render Free Web Service (Sleep & Cold Start)**: Spins down after 15 minutes of inactivity, causing a ~30–50s cold start on the next request.
+- **Render Free PostgreSQL (Expiry)**: Free-tier Postgres databases expire after 30 days unless upgraded to a paid plan.
+- **Public OSRM / Photon / Nominatim / OpenStreetMap Tiles**: Public routing (`router.project-osrm.org`), geocoding (`nominatim` / Photon), and OSM tile servers enforce strict rate limits and fair-use policies (no heavy traffic or bulk scraping). For production workloads, replace `OSRM_BASE_URL`, `NOMINATIM_BASE_URL`, and `VITE_MAP_TILE_URL` with self-hosted instances or commercial providers (e.g. Mapbox, MapTiler, Stadia Maps, or a dedicated OSRM container).
 
 ---
 

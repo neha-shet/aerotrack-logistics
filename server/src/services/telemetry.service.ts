@@ -46,6 +46,7 @@ export interface DriverPingResult {
 }
 
 let historyBatch: LocationHistoryBatchItem[] = [];
+let activeFlushPromise: Promise<number> | null = null;
 let flushTimer: ReturnType<typeof setInterval> | null = null;
 const lastAcceptedPingByDriver = new Map<string, number>();
 const geofencePromptedAt = new Map<string, number>();
@@ -63,38 +64,55 @@ function computeBearingDeg(fromLat: number, fromLng: number, toLat: number, toLn
 }
 
 export async function flushLocationHistoryBatch(): Promise<number> {
+  if (activeFlushPromise) {
+    await activeFlushPromise;
+  }
   if (historyBatch.length === 0) return 0;
-  const items = historyBatch;
-  historyBatch = [];
 
-  const values: string[] = [];
-  const params: unknown[] = [];
-  items.forEach((item, idx) => {
-    const base = idx * 7;
-    values.push(
-      `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, ST_SetSRID(ST_MakePoint($${base + 4}, $${base + 3}), 4326), $${base + 5}, $${base + 6}, $${base + 7})`,
-    );
-    params.push(
-      item.orderId,
-      item.driverId,
-      item.lat,
-      item.lng,
-      item.speedKmh,
-      item.headingDeg,
-      item.recordedAt,
-    );
-  });
+  const runFlush = async (): Promise<number> => {
+    let totalFlushed = 0;
+    while (historyBatch.length > 0) {
+      const items = historyBatch;
+      historyBatch = [];
 
+      const values: string[] = [];
+      const params: unknown[] = [];
+      items.forEach((item, idx) => {
+        const base = idx * 7;
+        values.push(
+          `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, ST_SetSRID(ST_MakePoint($${base + 4}, $${base + 3}), 4326), $${base + 5}, $${base + 6}, $${base + 7})`,
+        );
+        params.push(
+          item.orderId,
+          item.driverId,
+          item.lat,
+          item.lng,
+          item.speedKmh,
+          item.headingDeg,
+          item.recordedAt,
+        );
+      });
+
+      try {
+        await getDbPool().query(
+          `INSERT INTO location_history (order_id, driver_id, lat, lng, location, speed_kmh, heading_deg, recorded_at)
+           VALUES ${values.join(', ')}`,
+          params,
+        );
+        totalFlushed += items.length;
+      } catch (err) {
+        logger.warn({ err, count: items.length }, 'Failed to flush batched location_history');
+        break;
+      }
+    }
+    return totalFlushed;
+  };
+
+  activeFlushPromise = runFlush();
   try {
-    await getDbPool().query(
-      `INSERT INTO location_history (order_id, driver_id, lat, lng, location, speed_kmh, heading_deg, recorded_at)
-       VALUES ${values.join(', ')}`,
-      params,
-    );
-    return items.length;
-  } catch (err) {
-    logger.warn({ err, count: items.length }, 'Failed to flush batched location_history');
-    return 0;
+    return await activeFlushPromise;
+  } finally {
+    activeFlushPromise = null;
   }
 }
 
